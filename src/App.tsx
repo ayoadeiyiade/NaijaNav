@@ -12,7 +12,9 @@ import { CorridorSelector } from './components/CorridorSelector';
 import { ReportMatterModal } from './components/ReportMatterModal';
 import { AudioPhraseBankModal } from './components/AudioPhraseBankModal';
 import { ContributorLeaderboard } from './components/ContributorLeaderboard';
+import { TripPlanner } from './components/TripPlanner';
 import { announcePidginCue } from './lib/audioEngine';
+import { nearPolyline, haversine } from './lib/geo';
 
 export default function App() {
   // Corridors & Active State
@@ -31,7 +33,9 @@ export default function App() {
   const [pidginVoiceAccent, setPidginVoiceAccent] = useState<VoiceStyle>('Lagos Standard');
 
   // Active View Tabs & Modals
-  const [activeTab, setActiveTab] = useState<'map' | 'hazards' | 'corridors'>('map');
+  const [activeTab, setActiveTab] = useState<'plan' | 'map' | 'hazards' | 'corridors'>('plan');
+  // The most recently computed trip. It plays through the same HUD and voice as a seeded corridor.
+  const [tripCorridor, setTripCorridor] = useState<RouteCorridor | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
   const [isPhraseBankOpen, setIsPhraseBankOpen] = useState<boolean>(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
@@ -59,7 +63,10 @@ export default function App() {
     );
   }, []);
 
-  const activeCorridor = corridors.find((c) => c.id === activeCorridorId) || corridors[0];
+  const activeCorridor =
+    tripCorridor && tripCorridor.id === activeCorridorId
+      ? tripCorridor
+      : corridors.find((c) => c.id === activeCorridorId) || corridors[0];
   const activeWaypoints = activeCorridor.waypoints;
   const currentWaypoint = activeWaypoints[currentWaypointIndex] || activeWaypoints[0];
   const nextWaypoint = activeWaypoints[currentWaypointIndex + 1];
@@ -67,11 +74,34 @@ export default function App() {
   const currentLandmark = landmarks.find((l) => l.id === currentWaypoint.landmarkId);
   const currentHazard = hazards.find((h) => h.id === currentWaypoint.hazardId);
 
-  const corridorLandmarks = landmarks.filter((l) => l.corridorId === activeCorridor.id);
-  const corridorHazards = hazards.filter((h) => h.corridorId === activeCorridor.id);
-  const corridorReports = reports.filter((r) => r.corridorId === activeCorridor.id);
+  // A seeded corridor owns its landmarks, hazards and reports by id. A computed trip
+  // has none of its own, so it shows whatever sits within 400 m of the real road line.
+  const tripLine = activeCorridor.isTrip ? activeCorridor.geometry || [] : null;
+  const corridorLandmarks = tripLine
+    ? nearPolyline(landmarks, tripLine, 400)
+    : landmarks.filter((l) => l.corridorId === activeCorridor.id);
+  const corridorHazards = tripLine
+    ? nearPolyline(hazards, tripLine, 400)
+    : hazards.filter((h) => h.corridorId === activeCorridor.id);
+  const corridorReports = tripLine
+    ? nearPolyline(reports, tripLine, 400)
+    : reports.filter((r) => r.corridorId === activeCorridor.id);
 
   const reportLocation = userLocation || activeCorridor.center;
+  // Reports are stored against a seeded corridor id. On a computed trip, file the report under
+  // the nearest seeded corridor if one is within 2 km, otherwise under 'open-road'. Trips find
+  // reports by distance, so either way it shows up for the next driver on that road.
+  const reportCorridorId = (() => {
+    if (!activeCorridor.isTrip) return activeCorridor.id;
+    let best: { id: string; d: number } | null = null;
+    for (const c of corridors) {
+      for (const w of c.waypoints) {
+        const d = haversine([reportLocation.lat, reportLocation.lng], [w.lat, w.lng]);
+        if (!best || d < best.d) best = { id: c.id, d };
+      }
+    }
+    return best && best.d < 2000 ? best.id : 'open-road';
+  })();
   const locationIsPrecise = Boolean(userLocation);
 
   // Fetch API server data on boot
@@ -161,6 +191,18 @@ export default function App() {
     setActiveTab('map');
   };
 
+  const handleUseTrip = (trip: RouteCorridor, start: boolean) => {
+    setTripCorridor(trip);
+    setActiveCorridorId(trip.id);
+    setCurrentWaypointIndex(0);
+    setSimulationProgress(0);
+    setIsSimulating(start);
+    setActiveTab('map');
+    if (start && voiceEnabled && trip.waypoints[0]) {
+      announcePidginCue(trip.waypoints[0].pidginInstruction, pidginVoiceAccent);
+    }
+  };
+
   const handleAddReport = async (newReportData: Partial<UserReport>) => {
     try {
       const res = await fetch('/api/reports', {
@@ -209,6 +251,11 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* Kept mounted so a half-typed trip survives a trip to the map and back. */}
+        <div hidden={activeTab !== 'plan'}>
+          <TripPlanner userLocation={userLocation} onUseTrip={handleUseTrip} />
+        </div>
+
         {activeTab === 'map' && (
           <div className="space-y-6">
             <NavigationHUD
@@ -269,7 +316,7 @@ export default function App() {
       <ReportMatterModal
         isOpen={isReportModalOpen}
         onClose={() => setIsReportModalOpen(false)}
-        activeCorridorId={activeCorridorId}
+        activeCorridorId={reportCorridorId}
         reportLocation={reportLocation}
         locationIsPrecise={locationIsPrecise}
         onAddReport={handleAddReport}

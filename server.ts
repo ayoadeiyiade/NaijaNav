@@ -5,8 +5,12 @@ import { SEEDED_CORRIDORS } from './src/data/corridors.js';
 import { SEEDED_LANDMARKS } from './src/data/landmarks.js';
 import { SEEDED_HAZARDS } from './src/data/hazards.js';
 import { UserReport } from './src/types.js';
+import { searchPlaces, fetchRoute, inNigeria, NoRouteError } from './src/server/providers.js';
+import { TtlCache, RateLimiter } from './src/server/guard.js';
 
 const app = express();
+// Render and most hosts sit behind a proxy; this makes req.ip the real caller.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
 
 // Initialize Google Gen AI (optional, the app degrades gracefully without a key)
@@ -261,9 +265,67 @@ Output JSON: { "phoneticScript": "<respelled text for TTS>" }`;
   }
 });
 
+// --- PLACE SEARCH AND ROUTING ---
+// Both go through this server so providers can be swapped by environment
+// variable (PHOTON_URL, NOMINATIM_URL, ROUTING_URL) without touching the client.
+const searchCache = new TtlCache<unknown>(10 * 60 * 1000, 1000);
+const routeCache = new TtlCache<unknown>(5 * 60 * 1000, 300);
+const searchLimiter = new RateLimiter(60, 60 * 1000);
+const routeLimiter = new RateLimiter(20, 60 * 1000);
+
+function parseLatLng(v: unknown): [number, number] | null {
+  if (typeof v !== 'string') return null;
+  const [a, b] = v.split(',').map(Number);
+  return Number.isFinite(a) && Number.isFinite(b) ? [a, b] : null;
+}
+
+app.get('/api/search', async (req, res) => {
+  if (!searchLimiter.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'Too many searches. Wait a minute and try again.' });
+  }
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  if (q.length < 3) return res.status(400).json({ success: false, message: 'Type at least 3 characters.' });
+  const near = parseLatLng(req.query.near);
+  const key = `${q.toLowerCase()}|${near ? near.map((n) => n.toFixed(2)).join(',') : ''}`;
+  const cached = searchCache.get(key);
+  if (cached) return res.json({ success: true, places: cached });
+  try {
+    const places = await searchPlaces(q, near, fetch as any);
+    searchCache.set(key, places);
+    res.json({ success: true, places });
+  } catch (err) {
+    console.error('Search failed:', err);
+    res.status(502).json({ success: false, message: 'Place search is not available right now. Try again in a moment.' });
+  }
+});
+
+app.get('/api/route', async (req, res) => {
+  if (!routeLimiter.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'Too many route requests. Wait a minute and try again.' });
+  }
+  const from = parseLatLng(req.query.from);
+  const to = parseLatLng(req.query.to);
+  if (!from || !to) return res.status(400).json({ success: false, message: 'from and to are required as lat,lng.' });
+  if (!inNigeria(from[0], from[1]) || !inNigeria(to[0], to[1])) {
+    return res.status(400).json({ success: false, message: 'NaijaNav only routes inside Nigeria for now.' });
+  }
+  const key = `${from.map((n) => n.toFixed(5)).join(',')}>${to.map((n) => n.toFixed(5)).join(',')}`;
+  const cached = routeCache.get(key);
+  if (cached) return res.json({ success: true, route: cached });
+  try {
+    const route = await fetchRoute(from, to, fetch as any);
+    routeCache.set(key, route);
+    res.json({ success: true, route });
+  } catch (err) {
+    if (err instanceof NoRouteError) return res.status(422).json({ success: false, message: err.message });
+    console.error('Routing failed:', err);
+    res.status(502).json({ success: false, message: 'Routing is not available right now. Try again in a moment.' });
+  }
+});
+
 // --- VITE & STATIC SERVING ---
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

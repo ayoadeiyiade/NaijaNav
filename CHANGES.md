@@ -54,3 +54,13 @@
 - Driver reports now show as rust-red "!" pins on the map, with a popup (title, voice note text, reporter, time ago, Verify button).
 - The app re-fetches reports every 30 seconds while the tab is visible, and again when the tab regains focus.
 - Still true: reports live in server memory and reset on restart. Next step is a free database.
+
+## Trip planner (milestone 1 of the product plan)
+- New Plan trip tab: search a start and destination anywhere in Nigeria, see distance, time and every turn in Pidgin and standard English, then Start trip or See on map.
+- Server: `/api/search` (Photon, falling back to Nominatim) and `/api/route` (OSRM), cached, rate limited, Nigeria only. Providers swap by env var.
+- A computed trip is converted into the same corridor shape the HUD, voice and map already use, so everything downstream just works. The car follows the real road line.
+- Hazards, landmarks and driver reports within 400 m of the route show up on a computed trip.
+- Reports made during a trip are filed under the nearest seeded corridor within 2 km, otherwise `open-road`.
+- Server now listens on `PORT` when the host sets it.
+- 13 tests: provider parsing and fallback, OSRM edge cases, cue wording for every maneuver, geometry helpers, rate limiter and cache.
+- Not done: landmark cues on arbitrary roads, live GPS, persistence, accounts. ETAs ignore traffic.

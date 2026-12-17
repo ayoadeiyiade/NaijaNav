@@ -3,6 +3,7 @@ import { MapContainer as LeafletMap, TileLayer, Marker, Popup, Polyline, ZoomCon
 import L from 'leaflet';
 import { RouteCorridor, Landmark, RoadHazard, UserReport } from '../types';
 import { MapPin, Compass, Sparkles } from 'lucide-react';
+import { pointAlong } from '../lib/geo';
 
 interface MapContainerProps {
   corridor: RouteCorridor;
@@ -65,10 +66,22 @@ export const MapContainer: React.FC<MapContainerProps> = ({
   // coordinates, not snapped to actual roads. Fine for a scripted demo of a
   // seeded corridor; would need real routing (e.g. an OSRM route polyline)
   // before this represents live, road-following driving.
-  const vehicleLat = currentWp.lat + (nextWp.lat - currentWp.lat) * simulationProgress;
-  const vehicleLng = currentWp.lng + (nextWp.lng - currentWp.lng) * simulationProgress;
+  // Computed trips carry the real road line for each leg, so the car follows the road.
+  // Seeded corridors have no road geometry and still interpolate in a straight line.
+  const [vehicleLat, vehicleLng] =
+    currentWp.path && currentWp.path.length > 1
+      ? pointAlong(currentWp.path, simulationProgress)
+      : [
+          currentWp.lat + (nextWp.lat - currentWp.lat) * simulationProgress,
+          currentWp.lng + (nextWp.lng - currentWp.lng) * simulationProgress,
+        ];
 
-  const routeLine = useMemo<[number, number][]>(() => waypoints.map((wp) => [wp.lat, wp.lng]), [waypoints]);
+  const routeLine = useMemo<[number, number][]>(
+    () => corridor.geometry || waypoints.map((wp) => [wp.lat, wp.lng] as [number, number]),
+    [corridor.geometry, waypoints]
+  );
+  const destination = corridor.isTrip ? routeLine[routeLine.length - 1] : null;
+  const destinationIcon = useMemo(() => dotIcon('#2fa866', 28, '🏁'), []);
 
   const vehicleIcon = useMemo(() => dotIcon('#000000', 34, '🚗'), []);
   const landmarkIcon = useMemo(() => dotIcon('#171717', 26, '📍'), []);
@@ -87,7 +100,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
         </div>
         <div className="bg-danfo text-asphalt px-3 py-1.5 rounded-md text-xs font-semibold flex items-center space-x-1.5 pointer-events-auto">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>{landmarks.length} landmarks seeded</span>
+          <span>{corridor.isTrip ? `${landmarks.length} ${landmarks.length === 1 ? 'landmark' : 'landmarks'} near this road` : `${landmarks.length} landmarks seeded`}</span>
         </div>
         <div className="bg-rust text-parchment px-3 py-1.5 rounded-md text-xs font-semibold pointer-events-auto">
           {reports.length} driver {reports.length === 1 ? 'report' : 'reports'}
@@ -114,6 +127,12 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           <ZoomControl position="bottomright" />
 
           <Polyline positions={routeLine} pathOptions={{ color: '#FFC233', weight: 4, opacity: 0.9 }} />
+
+          {destination && (
+            <Marker position={destination} icon={destinationIcon}>
+              <Popup>{corridor.endLocation}</Popup>
+            </Marker>
+          )}
 
           <Marker position={[vehicleLat, vehicleLng]} icon={vehicleIcon}>
             <Popup>Current vehicle position</Popup>
@@ -183,6 +202,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
         </LeafletMap>
       </div>
 
+      {landmarks.length > 0 && (
       <div className="bg-asphalt-raised p-3 overflow-x-auto flex items-center space-x-2 z-[500]">
         <span className="text-xs text-parchment-dim whitespace-nowrap pl-2 flex items-center space-x-1">
           <MapPin className="w-3.5 h-3.5" />
@@ -198,6 +218,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           </button>
         ))}
       </div>
+      )}
     </div>
   );
 };

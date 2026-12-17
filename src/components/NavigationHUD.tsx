@@ -1,6 +1,7 @@
 import React from 'react';
 import { RouteCorridor, Waypoint, RoadHazard, Landmark, VoiceStyle } from '../types';
 import { announcePidginCue } from '../lib/audioEngine';
+import { formatDistance } from '../lib/trip';
 import { Volume2, VolumeX, Play, Pause, RotateCcw, ShieldAlert, Info } from 'lucide-react';
 
 interface NavigationHUDProps {
@@ -169,8 +170,8 @@ export const NavigationHUD: React.FC<NavigationHUDProps> = ({
               </span>
             </div>
             <div>
-              <span className="text-[11px] text-parchment-dim block">Next landmark</span>
-              <span className="font-display text-2xl text-parchment">{currentWaypoint.distanceToNextMeters}m</span>
+              <span className="text-[11px] text-parchment-dim block">{corridor.isTrip ? 'To next turn' : 'Next landmark'}</span>
+              <span className="font-display text-2xl text-parchment">{corridor.isTrip ? formatDistance(currentWaypoint.distanceToNextMeters) : `${currentWaypoint.distanceToNextMeters}m`}</span>
             </div>
           </div>
           <div className="w-full bg-asphalt rounded-full h-1.5 overflow-hidden">

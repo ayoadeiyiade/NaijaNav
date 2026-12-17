@@ -1,13 +1,13 @@
 import React from 'react';
-import { Navigation, Mic, ShieldAlert, Volume2, ListFilter, Trophy } from 'lucide-react';
+import { Navigation, Mic, ShieldAlert, Volume2, ListFilter, Trophy, Search } from 'lucide-react';
 
 interface NavbarProps {
   activeCorridorName: string;
   onOpenReportModal: () => void;
   onOpenPhraseBankModal: () => void;
   onOpenLeaderboardModal: () => void;
-  activeTab: 'map' | 'hazards' | 'corridors';
-  setActiveTab: (tab: 'map' | 'hazards' | 'corridors') => void;
+  activeTab: 'plan' | 'map' | 'hazards' | 'corridors';
+  setActiveTab: (tab: 'plan' | 'map' | 'hazards' | 'corridors') => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -37,6 +37,16 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <div className="hidden md:flex items-center bg-asphalt-raised p-1 rounded-md border border-asphalt-line">
+            <button
+              onClick={() => setActiveTab('plan')}
+              className={`px-3.5 py-1.5 rounded text-sm font-medium transition-colors flex items-center space-x-1.5 ${
+                activeTab === 'plan' ? 'bg-danfo text-asphalt' : 'text-parchment-dim hover:text-parchment'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Plan trip</span>
+            </button>
+
             <button
               onClick={() => setActiveTab('map')}
               className={`px-3.5 py-1.5 rounded text-sm font-medium transition-colors flex items-center space-x-1.5 ${
@@ -97,6 +107,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       <div className="md:hidden flex items-center justify-around border-t border-asphalt-line py-2 px-2 text-xs">
+        <button
+          onClick={() => setActiveTab('plan')}
+          className={`flex items-center space-x-1 px-3 py-1 min-h-[40px] rounded ${activeTab === 'plan' ? 'text-danfo font-semibold' : 'text-parchment-dim'}`}
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>Plan</span>
+        </button>
         <button
           onClick={() => setActiveTab('map')}
           className={`flex items-center space-x-1 px-3 py-1 rounded ${activeTab === 'map' ? 'text-danfo font-semibold' : 'text-parchment-dim'}`}

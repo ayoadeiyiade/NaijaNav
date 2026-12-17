@@ -28,7 +28,10 @@ Prerequisites: Node.js 18+
   major providers as of writing. It's the browser's standard speech synthesis
   with word substitutions and pitch/rate tuning. Labeled "Voice Style" in the
   UI, not "AI voice" or "LLM preset", on purpose.
-- **Route simulation**: scripted playback through hand-authored waypoints, not
+- **Trip planner (new)**: pick any start and destination in Nigeria, get a real
+  driving route from OpenStreetMap data, and play it through the same voice HUD.
+  Cues use road names for now. Landmark cues for arbitrary roads are the next milestone.
+- **Route simulation**: scripted playback of a route (seeded or computed), not
   live GPS tracking. There's no `navigator.geolocation`-driven turn-by-turn yet
   geolocation is only used to place report pins accurately.
 - **Landmark/hazard data**: manually seeded for 4 Lagos-area corridors (a
@@ -38,7 +41,26 @@ Prerequisites: Node.js 18+
 - **Leaderboard & phrase bank**: now derived from real submitted reports and
   real seeded landmark/hazard data, not a hardcoded fictional roster.
 
+## Search and routing providers
+
+Both go through this server, so the client never talks to a provider directly.
+Override with environment variables:
+
+- `PHOTON_URL` (default `https://photon.komoot.io`) for as-you-type place search
+- `NOMINATIM_URL` (default `https://nominatim.openstreetmap.org`) as fallback search
+- `ROUTING_URL` (default `https://router.project-osrm.org`) any server that speaks the OSRM API
+
+The public defaults are shared demo servers with fair-use limits. Fine for testing,
+not for real traffic: self-host OSRM with the Nigeria extract from Geofabrik, or use
+a paid host, and set `ROUTING_URL`. Search and route requests are cached and
+rate limited per IP. Routes are limited to a loose box around Nigeria.
+
+Run the tests with `npm test`.
+
 ## Known limitations worth fixing next
+
+- Route times assume free-flowing roads. No live traffic.
+- The trip "drive" is still a simulation. Live GPS following is the next milestone after landmark cues.
 
 - In-memory report store, resets on every server restart. Fine for a demo,
   needs a real datastore before real users touch it.

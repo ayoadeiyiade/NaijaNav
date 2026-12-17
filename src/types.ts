@@ -41,6 +41,8 @@ export interface Waypoint {
   landmarkId?: string;
   distanceToNextMeters: number;
   hazardId?: string;
+  /** Road-following points from this waypoint to the next, [lat, lng]. Computed trips only. */
+  path?: [number, number][];
 }
 
 export interface RouteCorridor {
@@ -55,6 +57,37 @@ export interface RouteCorridor {
   waypoints: Waypoint[];
   center: { lat: number; lng: number };
   zoom: number;
+  /** Full road-following line, [lat, lng]. Set for computed trips, absent for seeded corridors. */
+  geometry?: [number, number][];
+  /** True when this corridor was computed from a real routing engine, not hand-authored. */
+  isTrip?: boolean;
+}
+
+export interface Place {
+  id: string;
+  name: string;
+  detail: string;
+  lat: number;
+  lng: number;
+}
+
+export interface RouteStep {
+  type: string;
+  modifier: string;
+  name: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  /** Where the maneuver happens, [lat, lng]. */
+  location: [number, number];
+  exit?: number;
+  /** Road-following points for this step, [lat, lng]. */
+  geometry: [number, number][];
+}
+
+export interface RouteResult {
+  distanceMeters: number;
+  durationSeconds: number;
+  steps: RouteStep[];
 }
 
 export interface UserReport {
