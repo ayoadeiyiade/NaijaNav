@@ -8,16 +8,27 @@ export interface OverpassConfig {
   userAgent: string;
   timeoutMs: number;
   radius: number;
+  /** Wait this long for a mirror before also asking the next one. The first good answer wins. */
+  hedgeMs: number;
+  /** After a mirror fails, skip it for this long. */
+  coolOffMs: number;
 }
 
 export const OVERPASS_DEFAULTS: OverpassConfig = {
   // Public instances share load. Set OVERPASS_URL to your own or a paid one for real traffic.
   urls: process.env.OVERPASS_URL
     ? [process.env.OVERPASS_URL]
-    : ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'],
+    : [
+        'https://overpass-api.de/api/interpreter',
+        'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+        'https://overpass.private.coffee/api/interpreter',
+        'https://overpass.kumi.systems/api/interpreter',
+      ],
   userAgent: 'NaijaNav/1.0 (https://github.com/ayoadeiyiade/naijanav)',
   timeoutMs: 25000,
   radius: 70,
+  hedgeMs: 3500,
+  coolOffMs: 60_000,
 };
 
 export interface QueryPoint {
@@ -59,27 +70,78 @@ export function parseOverpass(json: any): OsmElement[] {
   return out;
 }
 
-async function runQuery(query: string, fetcher: Fetcher, cfg: OverpassConfig): Promise<OsmElement[]> {
-  let lastErr: unknown;
-  for (const url of cfg.urls) {
-    try {
-      const res = await (fetcher as any)(url, {
-        method: 'POST',
-        headers: { 'User-Agent': cfg.userAgent, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(cfg.timeoutMs),
-      });
-      if (!res.ok) throw new Error(`overpass ${res.status}`);
-      return parseOverpass(await res.json());
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error('overpass unavailable');
+const coolUntil = new Map<string, number>();
+
+async function askMirror(url: string, query: string, fetcher: Fetcher, cfg: OverpassConfig, signal: AbortSignal): Promise<OsmElement[]> {
+  const res = await (fetcher as any)(url, {
+    method: 'POST',
+    headers: { 'User-Agent': cfg.userAgent, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: `data=${encodeURIComponent(query)}`,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(cfg.timeoutMs)]),
+  });
+  if (!res.ok) throw new Error(`overpass ${res.status}`);
+  // Public mirrors sometimes answer 200 with an XML error page (database down, out of memory).
+  // res.json() throws on that, which counts as a failed mirror.
+  const json = await res.json();
+  if (!Array.isArray(json?.elements)) throw new Error('overpass gave no elements');
+  return parseOverpass(json);
 }
 
-// Landmarks barely change, so remember each point for a day. The key rounds to about 10 m.
-const pointCache = new TtlCache<LandmarkHit | null>(24 * 60 * 60 * 1000, 5000);
+/**
+ * Ask the mirrors one after another, but do not wait for a slow one: if a mirror has not answered
+ * after hedgeMs, ask the next as well. First valid answer wins. Mirrors that just failed are skipped
+ * for a minute, unless every mirror is cooling off.
+ */
+async function runQuery(query: string, fetcher: Fetcher, cfg: OverpassConfig): Promise<OsmElement[]> {
+  const now = Date.now();
+  let urls = cfg.urls.filter((u) => (coolUntil.get(u) || 0) <= now);
+  if (urls.length === 0) urls = cfg.urls;
+
+  return new Promise<OsmElement[]>((resolve, reject) => {
+    const ctrl = new AbortController();
+    let next = 0;
+    let pending = 0;
+    let done = false;
+    let lastErr: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      ctrl.abort();
+      fn();
+    };
+
+    const launch = () => {
+      if (done || next >= urls.length) return;
+      const url = urls[next++];
+      pending++;
+      askMirror(url, query, fetcher, cfg, ctrl.signal)
+        .then((els) => finish(() => resolve(els)))
+        .catch((e) => {
+          if (done) return;
+          lastErr = e;
+          coolUntil.set(url, Date.now() + cfg.coolOffMs);
+          pending--;
+          if (next < urls.length) launch();
+          else if (pending === 0) finish(() => reject(lastErr instanceof Error ? lastErr : new Error('overpass unavailable')));
+        });
+      if (next < urls.length) {
+        timer = setTimeout(launch, cfg.hedgeMs);
+      }
+    };
+
+    launch();
+  });
+}
+
+export function resetMirrorCoolOff(): void {
+  coolUntil.clear();
+}
+
+// Landmarks barely change, so remember each point for six hours. The key rounds to about 10 m.
+const pointCache = new TtlCache<LandmarkHit | null>(6 * 60 * 60 * 1000, 5000);
 const key = (p: QueryPoint) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)},${p.bearing === null ? 'x' : Math.round(p.bearing / 15)}`;
 
 /** Best landmark for each point, same order as the input. null where OSM has nothing useful. */

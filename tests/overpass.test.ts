@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQuery, parseOverpass, findLandmarks, OVERPASS_DEFAULTS } from '../src/server/overpass';
+import { buildQuery, parseOverpass, findLandmarks, OVERPASS_DEFAULTS, resetMirrorCoolOff } from '../src/server/overpass';
 import { TtlCache } from '../src/server/guard';
 import { LandmarkHit } from '../src/lib/landmarks';
 
@@ -13,7 +13,8 @@ const OVERPASS_OK = {
   ],
 };
 
-const cfg = { ...OVERPASS_DEFAULTS, urls: ['https://a.test/i', 'https://b.test/i'] };
+const cfg = { ...OVERPASS_DEFAULTS, urls: ['https://a.test/i', 'https://b.test/i'], hedgeMs: 20, coolOffMs: 60000 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test('query has one group of clauses per point and a sane header', () => {
   const q = buildQuery([{ lat: 6.6, lng: 3.35 }, { lat: 6.7, lng: 3.4 }], 70);
@@ -51,6 +52,7 @@ test('second lookup of the same points comes from the cache, including known mis
 });
 
 test('falls over to the mirror when the first server fails, and throws when all fail', async () => {
+  resetMirrorCoolOff();
   const seen: string[] = [];
   const f = async (url: string) => {
     seen.push(url);
@@ -60,6 +62,49 @@ test('falls over to the mirror when the first server fails, and throws when all 
   const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
   assert.equal(out[0]!.name, 'Conoil');
   assert.deepEqual(seen, ['https://a.test/i', 'https://b.test/i']);
+  resetMirrorCoolOff();
   const dead = async () => { throw new Error('down'); };
   await assert.rejects(findLandmarks([{ lat: 1, lng: 1, bearing: 0 }], dead as any, cfg, new TtlCache<LandmarkHit | null>(1000)), /down/);
+});
+
+test('an XML error page with a 200 counts as a failed mirror', async () => {
+  resetMirrorCoolOff();
+  const f = async (url: string) => {
+    if (url.startsWith('https://a.test')) return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+    return { ok: true, status: 200, json: async () => OVERPASS_OK };
+  };
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  assert.equal(out[0]!.name, 'Conoil');
+});
+
+test('a slow mirror does not hold things up: the next mirror is asked after hedgeMs and wins', async () => {
+  resetMirrorCoolOff();
+  const started: string[] = [];
+  const f = async (url: string, init: any) => {
+    started.push(url);
+    if (url.startsWith('https://a.test')) {
+      await new Promise((resolve, reject) => { const t = setTimeout(resolve, 2000); init.signal.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); }); });
+    }
+    return { ok: true, status: 200, json: async () => OVERPASS_OK };
+  };
+  const t0 = Date.now();
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  assert.equal(out[0]!.name, 'Conoil');
+  assert.ok(Date.now() - t0 < 1000, 'should not wait for the slow mirror');
+  assert.deepEqual(started, ['https://a.test/i', 'https://b.test/i']);
+});
+
+test('a mirror that just failed is skipped on the next lookup', async () => {
+  resetMirrorCoolOff();
+  const seen: string[] = [];
+  const f = async (url: string) => {
+    seen.push(url);
+    if (url.startsWith('https://a.test')) return { ok: false, status: 502, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => OVERPASS_OK };
+  };
+  await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  seen.length = 0;
+  await sleep(5);
+  await findLandmarks([{ lat: 6.7, lng: 3.4, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  assert.deepEqual(seen, ['https://b.test/i']);
 });

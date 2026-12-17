@@ -69,6 +69,7 @@
 - Every computed trip now looks up named places near each turn (bus stops, filling stations, banks, places of worship, malls, hotels, hospitals, schools, markets, bridges) from OpenStreetMap through Overpass, and works out whether each is on the left or right of travel.
 - Cues use them: "You see Conoil filling station for your right? Turn left there enter Allen Avenue." Straight-on steps are left alone. Without a landmark the cue falls back to the road name.
 - Found landmarks appear as pins on the trip map and in the HUD.
-- Server: `POST /api/route-landmarks` (batches of up to 40 points, 24 hour per-point cache, mirror fallback, rate limited) and `GET /api/landmarks-near` for checking one junction.
+- Server: `POST /api/route-landmarks` (batches of up to 40 points, 6 hour per-point cache, mirror fallback, rate limited) and `GET /api/landmarks-near` for checking one junction.
 - Planner shows how many turns got a landmark, and updates a trip already playing when landmarks arrive.
 - 26 tests now. Not done: driver-confirmed landmarks, landmark photos, live GPS.
+- Public Overpass servers were flaky on launch day (one at capacity, two with a broken database that answers 200 with an XML error). Lookups now ask mirrors in parallel after 3.5 seconds of waiting, treat XML error pages as failures, skip a failed mirror for a minute, and add the mail.ru mirror. Set `OVERPASS_URL` to your own server for real traffic.
