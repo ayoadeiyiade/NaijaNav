@@ -73,3 +73,8 @@
 - Planner shows how many turns got a landmark, and updates a trip already playing when landmarks arrive.
 - 26 tests now. Not done: driver-confirmed landmarks, landmark photos, live GPS.
 - Public Overpass servers were flaky on launch day (one at capacity, two with a broken database that answers 200 with an XML error). Lookups now ask mirrors in parallel after 3.5 seconds of waiting, treat XML error pages as failures, skip a failed mirror for a minute, and add the mail.ru mirror. Set `OVERPASS_URL` to your own server for real traffic.
+
+## Overture landmarks
+- Added `src/server/overture.ts` (grid index over 44k Nigerian places) and merged it with Overpass results in `findLandmarks`.
+- Overpass failures no longer fail the lookup when Overture is loaded; partial answers are not cached.
+- Landmarks from Overture are credited to Overture Maps. Added `NOTICE.md`, scripts and tests (36 pass).

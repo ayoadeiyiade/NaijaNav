@@ -305,7 +305,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
             <p className="text-parchment">Your route will show here.</p>
             <p>
               Routes follow real roads from OpenStreetMap. Times assume free-flowing roads, so add your own allowance for Lagos traffic.
-              Turns point at landmarks from OpenStreetMap, such as bus stops, filling stations and banks, where it has them.
+              Turns point at landmarks from OpenStreetMap and Overture Maps, such as churches, filling stations, banks and bus stops, where they have them.
             </p>
           </div>
         )}
@@ -331,7 +331,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
                 )}
                 {lmStatus === 'done' && turnCount === 0 && 'This route has no turns to point out.'}
                 {lmStatus === 'done' && turnCount > 0 && landmarkCount > 0 && `Landmark cues on ${landmarkCount} of ${turnCount} turns. The rest use road names.`}
-                {lmStatus === 'done' && turnCount > 0 && landmarkCount === 0 && 'OpenStreetMap has no named landmarks at these turns yet, so cues use road names.'}
+                {lmStatus === 'done' && turnCount > 0 && landmarkCount === 0 && 'No named landmarks are mapped at these turns yet, so cues use road names.'}
                 {lmStatus === 'error' && 'Landmark lookup is not available right now. Cues use road names.'}
               </p>
 

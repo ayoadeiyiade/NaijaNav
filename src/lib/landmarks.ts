@@ -68,7 +68,7 @@ export function labelFor(name: string, noun: string): string {
   if (!noun) return n;
   const words = noun.toLowerCase().split(' ');
   const lower = n.toLowerCase();
-  const alreadySays = words.every((w) => lower.includes(w)) || (noun === 'filling station' && /\b(station|filling|petrol|fuel)\b/.test(lower)) || (noun === 'church' && /\b(church|cathedral|chapel|parish|assembly|ministry|ministries)\b/.test(lower)) || (noun === 'mosque' && /\b(mosque|masjid|jamat)\b/.test(lower));
+  const alreadySays = words.every((w) => lower.includes(w)) || (noun === 'filling station' && /\b(station|filling|petrol|fuel)\b/.test(lower)) || (noun === 'church' && /\b(church|cathedral|chapel|parish|assembly|ministry|ministries)\b/.test(lower)) || (noun === 'mosque' && /\b(mosque|masjid|jamat)\b/.test(lower)) || (noun === 'school' && /\b(school|schools|college|university|academy|institute|centre|center|nursery|primary|secondary|polytechnic|campus)\b/.test(lower)) || (noun === 'hotel' && /\b(hotel|hotels|inn|suites|lodge|resort|guest\s?house)\b/.test(lower)) || (noun === 'hospital' && /\b(hospital|clinic|medical|health|maternity)\b/.test(lower));
   return alreadySays ? n : `${n} ${noun}`;
 }
 
@@ -125,12 +125,13 @@ export function pickBest(point: LatLng, bearing: number | null, elements: OsmEle
     if (!c) continue;
     const d = haversine(point, [el.lat, el.lng]);
     if (d > MAX_RADIUS_METERS) continue;
-    const rank = c.score - d / 20;
+    // Overture places carry a confidence score and are not mapped by locals, so OSM wins a tie.
+    const rank = c.score - d / 20 - (el.tags.source === 'overture' ? 0.5 : 0);
     if (!best || rank > best.rank) {
       best = {
         rank,
         hit: {
-          id: `osm-${el.id}`,
+          id: el.id.startsWith('ovt-') ? el.id : `osm-${el.id}`,
           name: el.tags.name.trim(),
           kind: c.kind,
           label: labelFor(el.tags.name, c.noun),
@@ -154,7 +155,7 @@ export function hitToLandmark(hit: LandmarkHit, tripId: string, pidginCue: strin
     corridorId: tripId,
     lat: hit.lat,
     lng: hit.lng,
-    description: `${hit.label}, from OpenStreetMap.`,
+    description: `${hit.label}, from ${hit.id.startsWith('ovt-') ? 'Overture Maps' : 'OpenStreetMap'}.`,
     localPhraseCue: pidginCue,
   };
 }

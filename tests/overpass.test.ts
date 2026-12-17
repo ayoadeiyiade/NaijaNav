@@ -34,7 +34,7 @@ test('parseOverpass reads nodes and way centres, drops unnamed or positionless',
 
 test('findLandmarks matches each point to its own best element and aligns results', async () => {
   const f = async () => ({ ok: true, status: 200, json: async () => OVERPASS_OK });
-  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }, { lat: 6.7, lng: 3.4, bearing: null }, { lat: 9, lng: 7, bearing: null }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }, { lat: 6.7, lng: 3.4, bearing: null }, { lat: 9, lng: 7, bearing: null }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   assert.equal(out[0]!.name, 'Conoil');
   assert.equal(out[1]!.name, 'Zenith Bank');
   assert.equal(out[1]!.side, '');
@@ -46,8 +46,8 @@ test('second lookup of the same points comes from the cache, including known mis
   const f = async () => { calls++; return { ok: true, status: 200, json: async () => OVERPASS_OK }; };
   const cache = new TtlCache<LandmarkHit | null>(10000);
   const pts = [{ lat: 6.6, lng: 3.35, bearing: 0 }, { lat: 9, lng: 7, bearing: 0 }];
-  await findLandmarks(pts, f as any, cfg, cache);
-  await findLandmarks(pts, f as any, cfg, cache);
+  await findLandmarks(pts, f as any, cfg, cache, null);
+  await findLandmarks(pts, f as any, cfg, cache, null);
   assert.equal(calls, 1);
 });
 
@@ -59,12 +59,12 @@ test('falls over to the mirror when the first server fails, and throws when all 
     if (url.startsWith('https://a.test')) return { ok: false, status: 429, json: async () => ({}) };
     return { ok: true, status: 200, json: async () => OVERPASS_OK };
   };
-  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   assert.equal(out[0]!.name, 'Conoil');
   assert.deepEqual(seen, ['https://a.test/i', 'https://b.test/i']);
   resetMirrorCoolOff();
   const dead = async () => { throw new Error('down'); };
-  await assert.rejects(findLandmarks([{ lat: 1, lng: 1, bearing: 0 }], dead as any, cfg, new TtlCache<LandmarkHit | null>(1000)), /down/);
+  await assert.rejects(findLandmarks([{ lat: 1, lng: 1, bearing: 0 }], dead as any, cfg, new TtlCache<LandmarkHit | null>(1000), null), /down/);
 });
 
 test('an XML error page with a 200 counts as a failed mirror', async () => {
@@ -73,7 +73,7 @@ test('an XML error page with a 200 counts as a failed mirror', async () => {
     if (url.startsWith('https://a.test')) return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } };
     return { ok: true, status: 200, json: async () => OVERPASS_OK };
   };
-  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   assert.equal(out[0]!.name, 'Conoil');
 });
 
@@ -88,7 +88,7 @@ test('a slow mirror does not hold things up: the next mirror is asked after hedg
     return { ok: true, status: 200, json: async () => OVERPASS_OK };
   };
   const t0 = Date.now();
-  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  const out = await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   assert.equal(out[0]!.name, 'Conoil');
   assert.ok(Date.now() - t0 < 1000, 'should not wait for the slow mirror');
   assert.deepEqual(started, ['https://a.test/i', 'https://b.test/i']);
@@ -102,9 +102,9 @@ test('a mirror that just failed is skipped on the next lookup', async () => {
     if (url.startsWith('https://a.test')) return { ok: false, status: 502, json: async () => ({}) };
     return { ok: true, status: 200, json: async () => OVERPASS_OK };
   };
-  await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  await findLandmarks([{ lat: 6.6, lng: 3.35, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   seen.length = 0;
   await sleep(5);
-  await findLandmarks([{ lat: 6.7, lng: 3.4, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000));
+  await findLandmarks([{ lat: 6.7, lng: 3.4, bearing: 0 }], f as any, cfg, new TtlCache<LandmarkHit | null>(1000), null);
   assert.deepEqual(seen, ['https://b.test/i']);
 });

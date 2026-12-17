@@ -115,3 +115,12 @@ test('routeToCorridor uses hits, links landmark ids and lists the pins it used',
   const unused = routeToCorridor(route, from, to, 'trip-2', [hit, null, null, null]);
   assert.equal(unused.tripLandmarks!.length, 0);
 });
+
+test('labels do not repeat what the name already says', async () => {
+  const { labelFor } = await import('../src/lib/landmarks');
+  assert.equal(labelFor('Super star Tutorial center', 'school'), 'Super star Tutorial center');
+  assert.equal(labelFor('Lagos Mainland Hospital', 'hospital'), 'Lagos Mainland Hospital');
+  assert.equal(labelFor('Sunrise Suites', 'hotel'), 'Sunrise Suites');
+  assert.equal(labelFor('Government College', 'school'), 'Government College');
+  assert.equal(labelFor('Ojota Heights', 'school'), 'Ojota Heights school');
+});

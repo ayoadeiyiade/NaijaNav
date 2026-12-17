@@ -72,3 +72,15 @@ Run the tests with `npm test`.
 - No auth or rate limiting on report submission.
 - Simulated vehicle position is straight-line interpolation between waypoints,
   not snapped to roads.
+
+
+## Landmark data from Overture Maps
+
+OpenStreetMap has few named places in most Nigerian cities, so landmark cues also use the Overture Maps places theme.
+`scripts/pull-overture.py` reads the Nigeria part of a release over HTTP range requests (it needs `pyarrow` and `fsspec`, no account) and
+`scripts/build-overture.py` keeps the kinds a driver can point at (churches, mosques, schools, hotels, banks, filling stations, hospitals,
+pharmacies, malls, markets, bus stations, police stations, restaurants) with confidence 0.3 or more. The result, about 44,000 places in 0.8 MB, is
+committed as `data/overture-ng.json.gz` and loaded into a grid index when the server starts. Lookups cost no network call.
+OpenStreetMap is still asked for each turn (bus stops are mostly there) but the server waits at most 8 seconds, so a slow Overpass mirror no longer
+means no cue. Set `OVERTURE_FILE` to use another data file. Refresh the data by rerunning the two scripts for a newer release.
+Credits are in `NOTICE.md`.

@@ -2,6 +2,7 @@ import { LandmarkHit, OsmElement, pickBest } from '../lib/landmarks';
 import { LatLng } from '../lib/geo';
 import { Fetcher } from './providers';
 import { TtlCache } from './guard';
+import { OvertureLookup, getOverture } from './overture';
 
 export interface OverpassConfig {
   urls: string[];
@@ -149,7 +150,8 @@ export async function findLandmarks(
   points: QueryPoint[],
   fetcher: Fetcher,
   cfg: OverpassConfig = OVERPASS_DEFAULTS,
-  cache: TtlCache<LandmarkHit | null> = pointCache
+  cache: TtlCache<LandmarkHit | null> = pointCache,
+  overture: OvertureLookup | null = getOverture()
 ): Promise<(LandmarkHit | null)[]> {
   const results: (LandmarkHit | null)[] = new Array(points.length).fill(null);
   const missing: number[] = [];
@@ -160,12 +162,24 @@ export async function findLandmarks(
   });
   if (!missing.length) return results;
 
-  const elements = await runQuery(buildQuery(missing.map((i) => points[i]), cfg.radius), fetcher, cfg);
+  // Overture places are local and instant. OpenStreetMap adds bus stops and anything newer, but its
+  // public servers are flaky, so with Overture loaded we wait less for them and carry on without.
+  let osm: OsmElement[] = [];
+  let osmFailed = false;
+  try {
+    const wait = overture ? { ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 8000) } : cfg;
+    osm = await runQuery(buildQuery(missing.map((i) => points[i]), cfg.radius), fetcher, wait);
+  } catch (err) {
+    if (!overture) throw err;
+    osmFailed = true;
+  }
   for (const i of missing) {
     const p = points[i];
-    const hit = pickBest([p.lat, p.lng] as LatLng, p.bearing, elements);
+    const local = overture ? overture.near(p.lat, p.lng, cfg.radius) : [];
+    const hit = pickBest([p.lat, p.lng] as LatLng, p.bearing, [...osm, ...local]);
     results[i] = hit;
-    cache.set(key(p), hit);
+    // After an OpenStreetMap failure the answer is partial, so do not remember it.
+    if (!osmFailed) cache.set(key(p), hit);
   }
   return results;
 }
