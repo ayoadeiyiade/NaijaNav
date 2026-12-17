@@ -78,3 +78,9 @@
 - Added `src/server/overture.ts` (grid index over 44k Nigerian places) and merged it with Overpass results in `findLandmarks`.
 - Overpass failures no longer fail the lookup when Overture is loaded; partial answers are not cached.
 - Landmarks from Overture are credited to Overture Maps. Added `NOTICE.md`, scripts and tests (36 pass).
+
+## Driver landmarks
+- `src/server/community.ts`: service rules, Postgres and in-memory stores, a confirmed-landmark cache the cue engine reads without waiting on the database.
+- Four routes under `/api/community`, rate limited. Cue answers are cleared when the confirmed set changes.
+- `DriverLandmarksModal`: mark where you stand, confirm or flag landmarks within 400 m. Landmarks show as pins along the road.
+- 50 tests, including the Postgres store against pg-mem and a full two-driver run in a browser.

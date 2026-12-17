@@ -13,6 +13,8 @@ import { ReportMatterModal } from './components/ReportMatterModal';
 import { AudioPhraseBankModal } from './components/AudioPhraseBankModal';
 import { ContributorLeaderboard } from './components/ContributorLeaderboard';
 import { TripPlanner } from './components/TripPlanner';
+import { DriverLandmarksModal } from './components/DriverLandmarksModal';
+import { CommunityLandmark, communityEnabled, listNear, toMapLandmark } from './lib/community';
 import { announcePidginCue } from './lib/audioEngine';
 import { nearPolyline, haversine } from './lib/geo';
 
@@ -39,6 +41,10 @@ export default function App() {
   const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
   const [isPhraseBankOpen, setIsPhraseBankOpen] = useState<boolean>(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
+  const [isLandmarksOpen, setIsLandmarksOpen] = useState<boolean>(false);
+  // Driver-added landmarks. The server says whether the feature is on; without a database it stays off.
+  const [communityOn, setCommunityOn] = useState<boolean>(false);
+  const [communityList, setCommunityList] = useState<CommunityLandmark[]>([]);
 
   const [, setSelectedLandmark] = useState<Landmark | null>(null);
   const [selectedHazard, setSelectedHazard] = useState<RoadHazard | null>(null);
@@ -79,9 +85,12 @@ export default function App() {
   // A seeded corridor owns its landmarks, hazards and reports by id. A computed trip
   // has none of its own, so it shows whatever sits within 400 m of the real road line.
   const tripLine = activeCorridor.isTrip ? activeCorridor.geometry || [] : null;
-  const corridorLandmarks = tripLine
+  const roadLine: [number, number][] = tripLine && tripLine.length ? tripLine : activeWaypoints.map((w) => [w.lat, w.lng]);
+  const driverPins: Landmark[] = nearPolyline<Landmark>(communityList.map((l) => toMapLandmark(l)), roadLine, 400);
+  const baseLandmarks: Landmark[] = tripLine
     ? [...nearPolyline(landmarks, tripLine, 400), ...(activeCorridor.tripLandmarks || [])]
     : landmarks.filter((l) => l.corridorId === activeCorridor.id);
+  const corridorLandmarks = [...baseLandmarks, ...driverPins.filter((d) => !baseLandmarks.some((b) => b.id === d.id))];
   const corridorHazards = tripLine
     ? nearPolyline(hazards, tripLine, 400)
     : hazards.filter((h) => h.corridorId === activeCorridor.id);
@@ -105,6 +114,39 @@ export default function App() {
     return best && best.d < 2000 ? best.id : 'open-road';
   })();
   const locationIsPrecise = Boolean(userLocation);
+
+  useEffect(() => {
+    void communityEnabled().then(setCommunityOn);
+  }, []);
+
+  // Pull driver landmarks along the active road so they show on the map. A long trip is sampled at a few points.
+  useEffect(() => {
+    if (!communityOn || activeTab !== 'map') return;
+    const line: [number, number][] = activeCorridor.geometry?.length ? activeCorridor.geometry : activeCorridor.waypoints.map((w) => [w.lat, w.lng]);
+    const n = Math.min(6, line.length);
+    const samples = Array.from({ length: n }, (_, i) => line[Math.round((i * (line.length - 1)) / Math.max(1, n - 1))]);
+    let cancelled = false;
+    Promise.all(samples.map(([lat, lng]) => listNear(lat, lng, 0.03).catch(() => [] as CommunityLandmark[]))).then((lists) => {
+      if (cancelled) return;
+      const byId = new Map<string, CommunityLandmark>();
+      lists.flat().forEach((l) => byId.set(l.id, l));
+      setCommunityList((prev) => {
+        // Keep anything the modal just loaded or changed.
+        prev.forEach((l) => byId.set(l.id, l));
+        return [...byId.values()];
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [communityOn, activeTab, activeCorridor.id]);
+
+  const handleCommunityLandmarks = (list: CommunityLandmark[]) =>
+    setCommunityList((prev) => {
+      const byId = new Map<string, CommunityLandmark>(prev.map((l): [string, CommunityLandmark] => [l.id, l]));
+      list.forEach((l) => byId.set(l.id, l));
+      return [...byId.values()].filter((l) => l.status !== 'hidden');
+    });
 
   // Fetch API server data on boot
   useEffect(() => {
@@ -248,6 +290,8 @@ export default function App() {
         onOpenReportModal={() => setIsReportModalOpen(true)}
         onOpenPhraseBankModal={() => setIsPhraseBankOpen(true)}
         onOpenLeaderboardModal={() => setIsLeaderboardOpen(true)}
+        showLandmarks={communityOn}
+        onOpenLandmarks={() => setIsLandmarksOpen(true)}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
       />
@@ -335,13 +379,15 @@ export default function App() {
         hazards={corridorHazards}
       />
 
+      <DriverLandmarksModal isOpen={isLandmarksOpen} onClose={() => setIsLandmarksOpen(false)} onLandmarks={handleCommunityLandmarks} />
+
       <ContributorLeaderboard isOpen={isLeaderboardOpen} onClose={() => setIsLeaderboardOpen(false)} reports={reports} />
 
       <footer className="border-t border-asphalt-line text-xs text-parchment-dim py-6 text-center">
         <div className="max-w-7xl mx-auto px-4">
           <p className="font-display text-sm tracking-wide text-parchment">NaijaNav, Nigerian Turn-by-Turn Navigation</p>
           <p className="text-[11px] mt-1">
-            Landmark-based Pidgin-flavored voice cues, seeded road intelligence and driver reporting.
+            Landmark-based Pidgin-flavored voice cues, seeded road intelligence and driver reporting. Landmarks from OpenStreetMap, Overture Maps and drivers.
             {locationDenied ? ' Location access unavailable, reports will pin to the corridor center.' : ''}
           </p>
         </div>

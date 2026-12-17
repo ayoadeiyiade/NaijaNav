@@ -1,11 +1,14 @@
 import React from 'react';
-import { Navigation, Mic, ShieldAlert, Volume2, ListFilter, Trophy, Search } from 'lucide-react';
+import { Navigation, Mic, ShieldAlert, Volume2, ListFilter, Trophy, Search, MapPin } from 'lucide-react';
 
 interface NavbarProps {
   activeCorridorName: string;
   onOpenReportModal: () => void;
   onOpenPhraseBankModal: () => void;
   onOpenLeaderboardModal: () => void;
+  /** Shown only when the server has driver landmarks switched on. */
+  showLandmarks?: boolean;
+  onOpenLandmarks?: () => void;
   activeTab: 'plan' | 'map' | 'hazards' | 'corridors';
   setActiveTab: (tab: 'plan' | 'map' | 'hazards' | 'corridors') => void;
 }
@@ -15,6 +18,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenReportModal,
   onOpenPhraseBankModal,
   onOpenLeaderboardModal,
+  showLandmarks,
+  onOpenLandmarks,
   activeTab,
   setActiveTab,
 }) => {
@@ -79,6 +84,17 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <div className="flex items-center space-x-2">
+            {showLandmarks && (
+              <button
+                onClick={onOpenLandmarks}
+                title="Mark or confirm landmarks"
+                aria-label="Mark or confirm landmarks"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md text-parchment-dim hover:text-parchment hover:bg-asphalt-raised transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-danfo"
+              >
+                <MapPin className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               onClick={onOpenPhraseBankModal}
               title="Phrase bank"

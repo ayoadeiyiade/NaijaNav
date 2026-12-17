@@ -3,6 +3,7 @@ import { LatLng } from '../lib/geo';
 import { Fetcher } from './providers';
 import { TtlCache } from './guard';
 import { OvertureLookup, getOverture } from './overture';
+import { getCommunity } from './community';
 
 export interface OverpassConfig {
   urls: string[];
@@ -143,6 +144,10 @@ export function resetMirrorCoolOff(): void {
 
 // Landmarks barely change, so remember each point for six hours. The key rounds to about 10 m.
 const pointCache = new TtlCache<LandmarkHit | null>(6 * 60 * 60 * 1000, 5000);
+/** Forget remembered answers, for when the set of driver landmarks changes. */
+export function clearLandmarkCache(): void {
+  pointCache.clear();
+}
 const key = (p: QueryPoint) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)},${p.bearing === null ? 'x' : Math.round(p.bearing / 15)}`;
 
 /** Best landmark for each point, same order as the input. null where OSM has nothing useful. */
@@ -151,7 +156,8 @@ export async function findLandmarks(
   fetcher: Fetcher,
   cfg: OverpassConfig = OVERPASS_DEFAULTS,
   cache: TtlCache<LandmarkHit | null> = pointCache,
-  overture: OvertureLookup | null = getOverture()
+  overture: OvertureLookup | null = getOverture(),
+  community: OvertureLookup | null = getCommunity()
 ): Promise<(LandmarkHit | null)[]> {
   const results: (LandmarkHit | null)[] = new Array(points.length).fill(null);
   const missing: number[] = [];
@@ -167,15 +173,15 @@ export async function findLandmarks(
   let osm: OsmElement[] = [];
   let osmFailed = false;
   try {
-    const wait = overture ? { ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 8000) } : cfg;
+    const wait = overture || community ? { ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 8000) } : cfg;
     osm = await runQuery(buildQuery(missing.map((i) => points[i]), cfg.radius), fetcher, wait);
   } catch (err) {
-    if (!overture) throw err;
+    if (!overture && !community) throw err;
     osmFailed = true;
   }
   for (const i of missing) {
     const p = points[i];
-    const local = overture ? overture.near(p.lat, p.lng, cfg.radius) : [];
+    const local = [...(overture ? overture.near(p.lat, p.lng, cfg.radius) : []), ...(community ? community.near(p.lat, p.lng, cfg.radius) : [])];
     const hit = pickBest([p.lat, p.lng] as LatLng, p.bearing, [...osm, ...local]);
     results[i] = hit;
     // After an OpenStreetMap failure the answer is partial, so do not remember it.

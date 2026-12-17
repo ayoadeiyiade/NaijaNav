@@ -3,11 +3,18 @@ import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { OsmElement } from '../lib/landmarks';
 
-/** One place from data/overture-ng.json.gz: [name, lat, lng, kind, confidence]. */
-export type OvertureRow = [string, number, number, string, number];
+/** One place: [name, lat, lng, kind, confidence], plus an optional id of its own (driver-added landmarks). */
+export type OvertureRow = [string, number, number, string, number, string?];
+
+export interface IndexOptions {
+  /** Prefix of element ids, so a hit can be traced to its source. */
+  prefix: string;
+  /** Written to tags.source, which the ranking and credits read. */
+  source: string;
+}
 
 /** Kind codes written by scripts/build-overture.py, as the OSM-style tags the landmark classifier reads. */
-const KIND_TAGS: Record<string, Record<string, string>> = {
+export const KIND_TAGS: Record<string, Record<string, string>> = {
   fuel: { amenity: 'fuel' },
   bank: { amenity: 'bank' },
   church: { amenity: 'place_of_worship', religion: 'christian' },
@@ -21,6 +28,7 @@ const KIND_TAGS: Record<string, Record<string, string>> = {
   market: { amenity: 'marketplace' },
   pharmacy: { amenity: 'pharmacy' },
   eatery: { amenity: 'restaurant' },
+  bridge: { man_made: 'bridge' },
 };
 
 const CELL = 0.005; // degrees, about 550 m
@@ -33,7 +41,7 @@ export interface OvertureLookup {
 /** In-memory grid over the Overture places. Building it from 44k rows takes a few milliseconds. */
 export class OvertureIndex implements OvertureLookup {
   private cells = new Map<string, number[]>();
-  constructor(private rows: OvertureRow[]) {
+  constructor(private rows: OvertureRow[], private opts: IndexOptions = { prefix: 'ovt', source: 'overture' }) {
     rows.forEach((r, i) => {
       const k = this.key(r[1], r[2]);
       const list = this.cells.get(k);
@@ -58,13 +66,13 @@ export class OvertureIndex implements OvertureLookup {
     for (let i = ci - 1; i <= ci + 1; i++) {
       for (let j = cj - 1; j <= cj + 1; j++) {
         for (const idx of this.cells.get(`${i}:${j}`) || []) {
-          const [name, rlat, rlng, kind, conf] = this.rows[idx];
+          const [name, rlat, rlng, kind, conf, own] = this.rows[idx];
           const dy = (rlat - lat) * 111320;
           const dx = (rlng - lng) * 111320 * kx;
           if (Math.hypot(dx, dy) > radiusMeters) continue;
           const tags = KIND_TAGS[kind];
           if (!tags) continue;
-          out.push({ id: `ovt-${idx}`, lat: rlat, lng: rlng, tags: { ...tags, name, source: 'overture', confidence: String(conf) } });
+          out.push({ id: `${this.opts.prefix}-${own ?? idx}`, lat: rlat, lng: rlng, tags: { ...tags, name, source: this.opts.source, confidence: String(conf) } });
         }
       }
     }

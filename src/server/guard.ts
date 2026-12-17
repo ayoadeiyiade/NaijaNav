@@ -14,6 +14,10 @@ export class TtlCache<V> {
     return hit.value;
   }
 
+  clear(): void {
+    this.store.clear();
+  }
+
   set(key: string, value: V): void {
     if (this.store.size >= this.maxEntries) {
       const oldest = this.store.keys().next().value;

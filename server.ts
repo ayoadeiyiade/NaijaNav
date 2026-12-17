@@ -7,7 +7,8 @@ import { SEEDED_HAZARDS } from './src/data/hazards.js';
 import { UserReport } from './src/types.js';
 import { searchPlaces, fetchRoute, inNigeria, NoRouteError } from './src/server/providers.js';
 import { TtlCache, RateLimiter } from './src/server/guard.js';
-import { findLandmarks, QueryPoint } from './src/server/overpass.js';
+import { findLandmarks, clearLandmarkCache, QueryPoint } from './src/server/overpass.js';
+import { startCommunity, Community, CommunityError } from './src/server/community.js';
 
 const app = express();
 // Render and most hosts sit behind a proxy; this makes req.ip the real caller.
@@ -372,9 +373,74 @@ app.get('/api/landmarks-near', async (req, res) => {
   }
 });
 
+// --- DRIVER-ADDED LANDMARKS ---
+// Needs DATABASE_URL (Postgres). Without it the feature reports itself off and the app hides the buttons.
+let community: Community | null = null;
+const addByDevice = new RateLimiter(10, 60 * 60 * 1000);
+const addByIp = new RateLimiter(30, 60 * 60 * 1000);
+const voteByDevice = new RateLimiter(120, 60 * 60 * 1000);
+const voteByIp = new RateLimiter(400, 60 * 60 * 1000);
+const listLimiter = new RateLimiter(120, 60 * 1000);
+const deviceHeader = (req: express.Request) => String(req.header('x-device-id') || '');
+
+function communityFail(res: express.Response, err: unknown) {
+  if (err instanceof CommunityError) return res.status(err.httpStatus).json({ success: false, code: err.code, message: err.message });
+  console.error('Community landmark error:', err);
+  return res.status(500).json({ success: false, message: 'Something went wrong. Try again.' });
+}
+
+app.get('/api/community/status', (_req, res) => {
+  res.json({ success: true, enabled: Boolean(community), backend: community?.backend ?? null });
+});
+
+app.get('/api/community/landmarks', async (req, res) => {
+  if (!community) return res.status(503).json({ success: false, message: 'Driver landmarks are not switched on yet.' });
+  if (!listLimiter.allow(req.ip || 'unknown')) return res.status(429).json({ success: false, message: 'Too many requests. Wait a minute and try again.' });
+  try {
+    const box = { minLat: Number(req.query.minLat), maxLat: Number(req.query.maxLat), minLng: Number(req.query.minLng), maxLng: Number(req.query.maxLng) };
+    if (![box.minLat, box.maxLat, box.minLng, box.maxLng].every(Number.isFinite)) {
+      return res.status(400).json({ success: false, message: 'minLat, maxLat, minLng and maxLng are required.' });
+    }
+    res.json({ success: true, landmarks: await community.service.list(box, deviceHeader(req)) });
+  } catch (err) {
+    communityFail(res, err);
+  }
+});
+
+app.post('/api/community/landmarks', async (req, res) => {
+  if (!community) return res.status(503).json({ success: false, message: 'Driver landmarks are not switched on yet.' });
+  const dev = deviceHeader(req);
+  if (!addByDevice.allow(dev || 'none') || !addByIp.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'You have added a lot of landmarks this hour. Try again later.' });
+  }
+  try {
+    const out = await community.service.add({ deviceId: dev, name: req.body?.name, kind: req.body?.kind, lat: req.body?.lat, lng: req.body?.lng });
+    await community.cache.refresh();
+    res.status(out.merged ? 200 : 201).json({ success: true, ...out });
+  } catch (err) {
+    communityFail(res, err);
+  }
+});
+
+app.post('/api/community/landmarks/:id/vote', async (req, res) => {
+  if (!community) return res.status(503).json({ success: false, message: 'Driver landmarks are not switched on yet.' });
+  const dev = deviceHeader(req);
+  if (!voteByDevice.allow(dev || 'none') || !voteByIp.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'Too many votes this hour. Try again later.' });
+  }
+  try {
+    const landmark = await community.service.vote({ deviceId: dev, id: req.params.id, vote: req.body?.vote, lat: req.body?.lat, lng: req.body?.lng });
+    await community.cache.refresh();
+    res.json({ success: true, landmark });
+  } catch (err) {
+    communityFail(res, err);
+  }
+});
+
 // --- VITE & STATIC SERVING ---
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
+  community = await startCommunity(process.env, clearLandmarkCache);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

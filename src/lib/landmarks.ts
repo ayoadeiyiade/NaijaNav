@@ -113,6 +113,10 @@ export function sideOf(from: LatLng, bearingDeg: number, place: LatLng): 'left' 
 
 export const MAX_RADIUS_METERS = 70;
 
+const SOURCE_BONUS: Record<string, number> = { community: 1.5, overture: -0.5 };
+
+const isOwnId = (id: string) => id.startsWith('ovt-') || id.startsWith('cmty-');
+
 /**
  * Pick the best landmark for one maneuver from the nearby OSM elements.
  * Score is the kind's value minus distance, so a bank right at the corner beats a
@@ -125,13 +129,13 @@ export function pickBest(point: LatLng, bearing: number | null, elements: OsmEle
     if (!c) continue;
     const d = haversine(point, [el.lat, el.lng]);
     if (d > MAX_RADIUS_METERS) continue;
-    // Overture places carry a confidence score and are not mapped by locals, so OSM wins a tie.
-    const rank = c.score - d / 20 - (el.tags.source === 'overture' ? 0.5 : 0);
+    // Drivers' confirmed landmarks beat everything; Overture places are scraped listings, so OSM wins a tie.
+    const rank = c.score - d / 20 + (SOURCE_BONUS[el.tags.source] ?? 0);
     if (!best || rank > best.rank) {
       best = {
         rank,
         hit: {
-          id: el.id.startsWith('ovt-') ? el.id : `osm-${el.id}`,
+          id: isOwnId(el.id) ? el.id : `osm-${el.id}`,
           name: el.tags.name.trim(),
           kind: c.kind,
           label: labelFor(el.tags.name, c.noun),
@@ -155,7 +159,7 @@ export function hitToLandmark(hit: LandmarkHit, tripId: string, pidginCue: strin
     corridorId: tripId,
     lat: hit.lat,
     lng: hit.lng,
-    description: `${hit.label}, from ${hit.id.startsWith('ovt-') ? 'Overture Maps' : 'OpenStreetMap'}.`,
+    description: `${hit.label}, from ${hit.id.startsWith('cmty-') ? 'drivers on NaijaNav' : hit.id.startsWith('ovt-') ? 'Overture Maps' : 'OpenStreetMap'}.`,
     localPhraseCue: pidginCue,
   };
 }

@@ -84,3 +84,18 @@ committed as `data/overture-ng.json.gz` and loaded into a grid index when the se
 OpenStreetMap is still asked for each turn (bus stops are mostly there) but the server waits at most 8 seconds, so a slow Overpass mirror no longer
 means no cue. Set `OVERTURE_FILE` to use another data file. Refresh the data by rerunning the two scripts for a newer release.
 Credits are in `NOTICE.md`.
+
+## Landmarks from drivers
+
+Drivers mark a place from where they stand (name, kind, location from the phone's GPS) and other drivers who pass it say "Still here" or "Gone".
+A landmark is pending until two different devices confirm it. Pending ones show on the map and in the Landmarks dialog, but only confirmed ones are
+spoken in directions, and they outrank OpenStreetMap and Overture places. Two more "gone" votes than "still here" hides it.
+
+Rules that keep it honest: a vote needs the voter within 300 m of the landmark; the same place marked twice within 40 m confirms the first instead of
+duplicating it; names with links, phone numbers or only a generic word like "bank" are refused; limits per device and per IP (10 and 30 additions an
+hour). The browser makes up a random device id and the server stores only a salted hash of it, no name, number or trail.
+
+It needs a Postgres database. Set `DATABASE_URL` (a free Neon project works) and the tables are created on start. Without it the feature stays off and the
+button is hidden. `COMMUNITY_MEMORY=1` runs it on a throwaway in-memory store for trying it out. `COMMUNITY_SALT` is optional.
+API: `GET /api/community/status`, `GET /api/community/landmarks?minLat&maxLat&minLng&maxLng`, `POST /api/community/landmarks`,
+`POST /api/community/landmarks/:id/vote`, all with an `x-device-id` header.
