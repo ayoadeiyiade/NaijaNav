@@ -30,7 +30,9 @@ Prerequisites: Node.js 18+
   UI, not "AI voice" or "LLM preset", on purpose.
 - **Trip planner (new)**: pick any start and destination in Nigeria, get a real
   driving route from OpenStreetMap data, and play it through the same voice HUD.
-  Cues use road names for now. Landmark cues for arbitrary roads are the next milestone.
+  Turns point at landmarks (bus stops, filling stations, banks, churches and mosques,
+  malls, hotels, hospitals, schools, markets, bridges) found in OpenStreetMap near each
+  turn, with left or right of travel. Where OSM has nothing named, cues use road names.
 - **Route simulation**: scripted playback of a route (seeded or computed), not
   live GPS tracking. There's no `navigator.geolocation`-driven turn-by-turn yet
   geolocation is only used to place report pins accurately.
@@ -49,6 +51,7 @@ Override with environment variables:
 - `PHOTON_URL` (default `https://photon.komoot.io`) for as-you-type place search
 - `NOMINATIM_URL` (default `https://nominatim.openstreetmap.org`) as fallback search
 - `ROUTING_URL` (default `https://router.project-osrm.org`) any server that speaks the OSRM API
+- `OVERPASS_URL` (default overpass-api.de, then a mirror) for landmark lookup
 
 The public defaults are shared demo servers with fair-use limits. Fine for testing,
 not for real traffic: self-host OSRM with the Nigeria extract from Geofabrik, or use
@@ -58,6 +61,8 @@ rate limited per IP. Routes are limited to a loose box around Nigeria.
 Run the tests with `npm test`.
 
 ## Known limitations worth fixing next
+
+- Landmark quality is only as good as OpenStreetMap coverage in each area. Expect good coverage on main Lagos roads and thin coverage elsewhere. Drivers confirming or adding landmarks is the fix.
 
 - Route times assume free-flowing roads. No live traffic.
 - The trip "drive" is still a simulation. Live GPS following is the next milestone after landmark cues.

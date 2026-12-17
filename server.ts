@@ -7,6 +7,7 @@ import { SEEDED_HAZARDS } from './src/data/hazards.js';
 import { UserReport } from './src/types.js';
 import { searchPlaces, fetchRoute, inNigeria, NoRouteError } from './src/server/providers.js';
 import { TtlCache, RateLimiter } from './src/server/guard.js';
+import { findLandmarks, QueryPoint } from './src/server/overpass.js';
 
 const app = express();
 // Render and most hosts sit behind a proxy; this makes req.ip the real caller.
@@ -320,6 +321,54 @@ app.get('/api/route', async (req, res) => {
     if (err instanceof NoRouteError) return res.status(422).json({ success: false, message: err.message });
     console.error('Routing failed:', err);
     res.status(502).json({ success: false, message: 'Routing is not available right now. Try again in a moment.' });
+  }
+});
+
+// Landmarks along a route: the client sends the maneuver points of a computed trip and gets
+// back the best nearby named place (bus stop, filling station, bank...) for each, or null.
+const landmarkLimiter = new RateLimiter(30, 60 * 1000);
+const MAX_LANDMARK_POINTS = 40;
+
+app.post('/api/route-landmarks', async (req, res) => {
+  if (!landmarkLimiter.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'Too many requests. Wait a minute and try again.' });
+  }
+  const raw = req.body?.points;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_LANDMARK_POINTS) {
+    return res.status(400).json({ success: false, message: `points must be a list of 1 to ${MAX_LANDMARK_POINTS} items.` });
+  }
+  const points: QueryPoint[] = [];
+  for (const p of raw) {
+    if (typeof p?.lat !== 'number' || typeof p?.lng !== 'number' || !inNigeria(p.lat, p.lng)) {
+      return res.status(400).json({ success: false, message: 'Every point needs lat and lng inside Nigeria.' });
+    }
+    points.push({ lat: p.lat, lng: p.lng, bearing: typeof p.bearing === 'number' && Number.isFinite(p.bearing) ? ((p.bearing % 360) + 360) % 360 : null });
+  }
+  try {
+    const landmarks = await findLandmarks(points, fetch as any);
+    res.json({ success: true, landmarks });
+  } catch (err) {
+    console.error('Landmark lookup failed:', err);
+    res.status(502).json({ success: false, message: 'Landmark lookup is not available right now.' });
+  }
+});
+
+// One point at a time, handy for checking what OpenStreetMap knows about a junction:
+// /api/landmarks-near?lat=6.5107&lng=3.3623&bearing=0
+app.get('/api/landmarks-near', async (req, res) => {
+  if (!landmarkLimiter.allow(req.ip || 'unknown')) {
+    return res.status(429).json({ success: false, message: 'Too many requests. Wait a minute and try again.' });
+  }
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  const bearing = req.query.bearing === undefined ? null : Number(req.query.bearing);
+  if (!inNigeria(lat, lng)) return res.status(400).json({ success: false, message: 'lat and lng inside Nigeria are required.' });
+  try {
+    const [landmark] = await findLandmarks([{ lat, lng, bearing: bearing !== null && Number.isFinite(bearing) ? bearing : null }], fetch as any);
+    res.json({ success: true, landmark });
+  } catch (err) {
+    console.error('Landmark lookup failed:', err);
+    res.status(502).json({ success: false, message: 'Landmark lookup is not available right now.' });
   }
 });
 

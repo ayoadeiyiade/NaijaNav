@@ -1,5 +1,6 @@
-import { RouteCorridor, RouteResult, RouteStep, Waypoint, Place } from '../types';
+import { RouteCorridor, RouteResult, RouteStep, Waypoint, Place, Landmark } from '../types';
 import { LatLng, decimate, boundsOf } from './geo';
+import { LandmarkHit, hitToLandmark, approachBearing } from './landmarks';
 
 export function formatDistance(meters: number): string {
   if (meters < 1000) return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
@@ -44,7 +45,7 @@ export interface Cue {
  * reaches the maneuver point. Distance-ahead warnings need live GPS and come
  * later; the wording here is deliberately plain and checked by tests.
  */
-export function buildCue(step: RouteStep, destination: string, isLast: boolean): Cue {
+export function buildCue(step: RouteStep, destination: string, isLast: boolean, hit: LandmarkHit | null = null): Cue {
   const name = road(step);
   const onto = name ? ` onto ${name}` : '';
   const enter = name ? ` enter ${name}` : '';
@@ -65,6 +66,31 @@ export function buildCue(step: RouteStep, destination: string, isLast: boolean):
       standard: `Start driving${name ? ` on ${name}` : ''}.${legStd}`,
       pidgin: `We don start. Follow ${name || 'the road'} go front.${leg}`,
     };
+  }
+
+  // A landmark makes the cue something a driver can see. Only used where a decision is made
+  // (turns, forks, roundabouts, ramps, end of road), never for "keep going".
+  if (hit) {
+    const at = hit.label;
+    const where = hit.side ? ` for your ${hit.side}` : '';
+    const whereStd = hit.side ? `, on your ${hit.side}` : '';
+    if (step.type === 'roundabout' || step.type === 'rotary' || step.type === 'roundabout turn') {
+      const n = step.exit && step.exit >= 1 && step.exit <= 6 ? ORDINALS[step.exit] : '';
+      return {
+        standard: `At the roundabout by ${at}${whereStd}, take ${n ? `the ${n}` : 'the'} exit${onto}.${legStd}`,
+        pidgin: `You see ${at}${where}? Na the roundabout be that. Take the ${n ? `${n} ` : ''}exit${enter}.${leg}`,
+      };
+    }
+    if (step.type === 'turn' || step.type === 'end of road' || step.type === 'fork' || step.type === 'on ramp' || step.type === 'off ramp') {
+      if (dir && step.modifier !== 'uturn') {
+        const verb = step.modifier.startsWith('slight') ? 'Bend small' : step.modifier.startsWith('sharp') ? 'Turn hard' : 'Turn';
+        const verbStd = step.modifier.startsWith('slight') ? 'Bear' : step.modifier.startsWith('sharp') ? 'Make a sharp turn' : 'Turn';
+        return {
+          standard: `${verbStd} ${dir}${onto} at ${at}${whereStd}.${legStd}`,
+          pidgin: `You see ${at}${where}? ${verb} ${dir} there${enter}.${leg}`,
+        };
+      }
+    }
   }
 
   if (step.type === 'roundabout' || step.type === 'rotary' || step.type === 'roundabout turn') {
@@ -134,7 +160,13 @@ export function buildCue(step: RouteStep, destination: string, isLast: boolean):
 }
 
 /** Turn a routing result into the corridor shape the HUD, voice and map already understand. */
-export function routeToCorridor(route: RouteResult, from: Place, to: Place, id: string): RouteCorridor {
+export function routeToCorridor(
+  route: RouteResult,
+  from: Place,
+  to: Place,
+  id: string,
+  hits: (LandmarkHit | null)[] = []
+): RouteCorridor {
   const geometry: LatLng[] = [];
   route.steps.forEach((s) => {
     s.geometry.forEach((pt, i) => {
@@ -144,9 +176,14 @@ export function routeToCorridor(route: RouteResult, from: Place, to: Place, id: 
     });
   });
 
+  const tripLandmarks: Landmark[] = [];
   const waypoints: Waypoint[] = route.steps.map((s, i) => {
     const isLast = i === route.steps.length - 1;
-    const cue = buildCue(s, to.name, isLast);
+    const hit = hits[i] || null;
+    const cue = buildCue(s, to.name, isLast, hit);
+    if (hit && cue.pidgin.includes(hit.label) && !tripLandmarks.some((l) => l.id === hit.id)) {
+      tripLandmarks.push(hitToLandmark(hit, id, cue.pidgin));
+    }
     return {
       id: `${id}-wp-${i}`,
       lat: s.location[0],
@@ -156,6 +193,7 @@ export function routeToCorridor(route: RouteResult, from: Place, to: Place, id: 
       pidginInstruction: cue.pidgin,
       distanceToNextMeters: isLast ? 0 : Math.round(s.distanceMeters),
       path: s.geometry,
+      landmarkId: hit && cue.pidgin.includes(hit.label) ? hit.id : undefined,
     };
   });
 
@@ -174,5 +212,27 @@ export function routeToCorridor(route: RouteResult, from: Place, to: Place, id: 
     zoom: 12,
     geometry: decimate(geometry, 8),
     isTrip: true,
+    tripLandmarks,
   };
+}
+
+/** Step types where the driver makes a choice, so a landmark is worth pointing at. */
+const DECISION_TYPES = new Set(['turn', 'end of road', 'fork', 'roundabout', 'rotary', 'roundabout turn', 'on ramp', 'off ramp']);
+
+export interface ManeuverPoint {
+  stepIndex: number;
+  lat: number;
+  lng: number;
+  bearing: number | null;
+}
+
+/** The points on a route worth looking up landmarks for, capped so a long trip stays cheap. */
+export function maneuverPoints(route: RouteResult, max = 150): ManeuverPoint[] {
+  const out: ManeuverPoint[] = [];
+  for (let i = 1; i < route.steps.length - 1 && out.length < max; i++) {
+    const s = route.steps[i];
+    if (!DECISION_TYPES.has(s.type)) continue;
+    out.push({ stepIndex: i, lat: s.location[0], lng: s.location[1], bearing: approachBearing(route.steps[i - 1].geometry) });
+  }
+  return out;
 }

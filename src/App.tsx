@@ -71,14 +71,16 @@ export default function App() {
   const currentWaypoint = activeWaypoints[currentWaypointIndex] || activeWaypoints[0];
   const nextWaypoint = activeWaypoints[currentWaypointIndex + 1];
 
-  const currentLandmark = landmarks.find((l) => l.id === currentWaypoint.landmarkId);
+  const currentLandmark =
+    landmarks.find((l) => l.id === currentWaypoint.landmarkId) ||
+    activeCorridor.tripLandmarks?.find((l) => l.id === currentWaypoint.landmarkId);
   const currentHazard = hazards.find((h) => h.id === currentWaypoint.hazardId);
 
   // A seeded corridor owns its landmarks, hazards and reports by id. A computed trip
   // has none of its own, so it shows whatever sits within 400 m of the real road line.
   const tripLine = activeCorridor.isTrip ? activeCorridor.geometry || [] : null;
   const corridorLandmarks = tripLine
-    ? nearPolyline(landmarks, tripLine, 400)
+    ? [...nearPolyline(landmarks, tripLine, 400), ...(activeCorridor.tripLandmarks || [])]
     : landmarks.filter((l) => l.corridorId === activeCorridor.id);
   const corridorHazards = tripLine
     ? nearPolyline(hazards, tripLine, 400)
@@ -253,7 +255,11 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {/* Kept mounted so a half-typed trip survives a trip to the map and back. */}
         <div hidden={activeTab !== 'plan'}>
-          <TripPlanner userLocation={userLocation} onUseTrip={handleUseTrip} />
+          <TripPlanner
+            userLocation={userLocation}
+            onUseTrip={handleUseTrip}
+            onTripRefined={(c) => setTripCorridor((prev) => (prev && prev.id === c.id ? c : prev))}
+          />
         </div>
 
         {activeTab === 'map' && (

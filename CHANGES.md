@@ -64,3 +64,11 @@
 - Server now listens on `PORT` when the host sets it.
 - 13 tests: provider parsing and fallback, OSRM edge cases, cue wording for every maneuver, geometry helpers, rate limiter and cache.
 - Not done: landmark cues on arbitrary roads, live GPS, persistence, accounts. ETAs ignore traffic.
+
+## Landmark engine (milestone 2)
+- Every computed trip now looks up named places near each turn (bus stops, filling stations, banks, places of worship, malls, hotels, hospitals, schools, markets, bridges) from OpenStreetMap through Overpass, and works out whether each is on the left or right of travel.
+- Cues use them: "You see Conoil filling station for your right? Turn left there enter Allen Avenue." Straight-on steps are left alone. Without a landmark the cue falls back to the road name.
+- Found landmarks appear as pins on the trip map and in the HUD.
+- Server: `POST /api/route-landmarks` (batches of up to 40 points, 24 hour per-point cache, mirror fallback, rate limited) and `GET /api/landmarks-near` for checking one junction.
+- Planner shows how many turns got a landmark, and updates a trip already playing when landmarks arrive.
+- 26 tests now. Not done: driver-confirmed landmarks, landmark photos, live GPS.

@@ -1,12 +1,15 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Place, RouteCorridor, RouteResult } from '../types';
-import { routeToCorridor, formatDistance, formatDuration } from '../lib/trip';
+import { routeToCorridor, formatDistance, formatDuration, maneuverPoints } from '../lib/trip';
+import { LandmarkHit } from '../lib/landmarks';
 import { haversine } from '../lib/geo';
 import { ArrowUpDown, LocateFixed, Loader2, Play, Map as MapIcon } from 'lucide-react';
 
 interface TripPlannerProps {
   userLocation: { lat: number; lng: number } | null;
   onUseTrip: (corridor: RouteCorridor, start: boolean) => void;
+  /** Called when a trip already in use gets better cues, for example when landmarks arrive. */
+  onTripRefined: (corridor: RouteCorridor) => void;
 }
 
 interface PlaceInputProps {
@@ -153,7 +156,7 @@ const PlaceInput: React.FC<PlaceInputProps> = ({ label, value, onChange, near, m
   );
 };
 
-export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTrip }) => {
+export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTrip, onTripRefined }) => {
   const myLocation = useMemo<Place | null>(
     () => (userLocation ? { id: 'me', name: 'My location', detail: '', lat: userLocation.lat, lng: userLocation.lng } : null),
     [userLocation]
@@ -165,6 +168,8 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
   const [error, setError] = useState('');
   const tripCounter = useRef(0);
   const usedMyLocation = useRef(false);
+  const [hits, setHits] = useState<(LandmarkHit | null)[]>([]);
+  const [lmStatus, setLmStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
 
   // Start from the device location once it arrives, unless the driver already typed a start.
   useEffect(() => {
@@ -199,11 +204,61 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
     return () => ctrl.abort();
   }, [from, to]);
 
+  // One id per computed route, so refining its cues later does not look like a new trip.
+  const tripId = useMemo(() => {
+    tripCounter.current += 1;
+    return `trip-${tripCounter.current}`;
+  }, [route, from, to]);
+
+  // Landmark lookup runs after the route is shown, in batches, so the route never waits on it.
+  useEffect(() => {
+    setHits([]);
+    setLmStatus('idle');
+    if (!route) return;
+    const points = maneuverPoints(route);
+    if (!points.length) {
+      setLmStatus('done');
+      return;
+    }
+    const ctrl = new AbortController();
+    setLmStatus('loading');
+    (async () => {
+      const merged: (LandmarkHit | null)[] = new Array(route.steps.length).fill(null);
+      try {
+        for (let i = 0; i < points.length; i += 30) {
+          const batch = points.slice(i, i + 30);
+          const res = await fetch('/api/route-landmarks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ points: batch.map((p) => ({ lat: p.lat, lng: p.lng, bearing: p.bearing })) }),
+            signal: ctrl.signal,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) throw new Error(data.message || 'landmark lookup failed');
+          batch.forEach((p, k) => {
+            merged[p.stepIndex] = data.landmarks[k] || null;
+          });
+          setHits(merged.slice());
+        }
+        setLmStatus('done');
+      } catch (e) {
+        if ((e as Error).name !== 'AbortError') setLmStatus('error');
+      }
+    })();
+    return () => ctrl.abort();
+  }, [route]);
+
   const corridor = useMemo(() => {
     if (!route || !from || !to) return null;
-    tripCounter.current += 1;
-    return routeToCorridor(route, from, to, `trip-${tripCounter.current}`);
-  }, [route, from, to]);
+    return routeToCorridor(route, from, to, tripId, hits);
+  }, [route, from, to, tripId, hits]);
+
+  useEffect(() => {
+    if (corridor) onTripRefined(corridor);
+  }, [corridor]);
+
+  const landmarkCount = corridor ? corridor.tripLandmarks?.length ?? 0 : 0;
+  const turnCount = route ? maneuverPoints(route).length : 0;
 
   const swap = () => {
     setFrom(to);
@@ -250,7 +305,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
             <p className="text-parchment">Your route will show here.</p>
             <p>
               Routes follow real roads from OpenStreetMap. Times assume free-flowing roads, so add your own allowance for Lagos traffic.
-              Cues use road names for now. Landmark cues for any road are the next update, and the seeded corridors still have them.
+              Turns point at landmarks from OpenStreetMap, such as bus stops, filling stations and banks, where it has them.
             </p>
           </div>
         )}
@@ -267,6 +322,18 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({ userLocation, onUseTri
                   {corridor.startLocation} to {corridor.endLocation}
                 </p>
               </div>
+
+              <p aria-live="polite" className="text-sm text-parchment-dim">
+                {lmStatus === 'loading' && (
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden /> Looking for landmarks along the road...
+                  </span>
+                )}
+                {lmStatus === 'done' && turnCount === 0 && 'This route has no turns to point out.'}
+                {lmStatus === 'done' && turnCount > 0 && landmarkCount > 0 && `Landmark cues on ${landmarkCount} of ${turnCount} turns. The rest use road names.`}
+                {lmStatus === 'done' && turnCount > 0 && landmarkCount === 0 && 'OpenStreetMap has no named landmarks at these turns yet, so cues use road names.'}
+                {lmStatus === 'error' && 'Landmark lookup is not available right now. Cues use road names.'}
+              </p>
 
               <div className="flex flex-wrap gap-2">
                 <button

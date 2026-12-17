@@ -5,7 +5,23 @@ export type VoiceStyle = 'Lagos Standard' | 'Warri Sharp' | 'Gentle Uncle';
 export interface Landmark {
   id: string;
   name: string;
-  category: 'filling_station' | 'mechanic' | 'canopy' | 'bridge' | 'church_mosque' | 'eatery' | 'underpass' | 'statue_junction';
+  category:
+    | 'filling_station'
+    | 'mechanic'
+    | 'canopy'
+    | 'bridge'
+    | 'church_mosque'
+    | 'eatery'
+    | 'underpass'
+    | 'statue_junction'
+    | 'bank'
+    | 'bus_stop'
+    | 'hospital'
+    | 'school'
+    | 'hotel'
+    | 'market'
+    | 'mall'
+    | 'police';
   corridorId: string;
   lat: number;
   lng: number;
@@ -61,6 +77,8 @@ export interface RouteCorridor {
   geometry?: [number, number][];
   /** True when this corridor was computed from a real routing engine, not hand-authored. */
   isTrip?: boolean;
+  /** Landmarks found along a computed trip (from OpenStreetMap) and used in its cues. */
+  tripLandmarks?: Landmark[];
 }
 
 export interface Place {
