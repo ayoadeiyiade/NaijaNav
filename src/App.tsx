@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { RouteCorridor, Landmark, RoadHazard, UserReport, VoiceStyle } from './types';
+import React, { useState, useEffect, useRef } from 'react';
+import { RouteCorridor, Landmark, RoadHazard, UserReport, VoiceStyle, Place } from './types';
 import { SEEDED_CORRIDORS } from './data/corridors';
 import { SEEDED_LANDMARKS } from './data/landmarks';
 import { SEEDED_HAZARDS } from './data/hazards';
@@ -15,8 +15,11 @@ import { ContributorLeaderboard } from './components/ContributorLeaderboard';
 import { TripPlanner } from './components/TripPlanner';
 import { DriverLandmarksModal } from './components/DriverLandmarksModal';
 import { CommunityLandmark, communityEnabled, listNear, toMapLandmark } from './lib/community';
-import { announcePidginCue } from './lib/audioEngine';
+import { announcePidginCue, playAlertChime, speakPidginPhonetic } from './lib/audioEngine';
 import { nearPolyline, haversine } from './lib/geo';
+import { useLiveFollow } from './lib/useLiveFollow';
+import { Fix, FollowUpdate } from './lib/follow';
+import { rerouteFrom } from './lib/reroute';
 
 export default function App() {
   // Corridors & Active State
@@ -228,6 +231,7 @@ export default function App() {
   }, [isSimulating, currentWaypointIndex, activeWaypoints, simSpeedMultiplier, voiceEnabled, pidginVoiceAccent]);
 
   const handleSelectCorridor = (corridorId: string) => {
+    setLiveActive(false);
     setActiveCorridorId(corridorId);
     setCurrentWaypointIndex(0);
     setSimulationProgress(0);
@@ -236,6 +240,7 @@ export default function App() {
   };
 
   const handleUseTrip = (trip: RouteCorridor, start: boolean) => {
+    setLiveActive(false);
     setTripCorridor(trip);
     setActiveCorridorId(trip.id);
     setCurrentWaypointIndex(0);
@@ -245,6 +250,102 @@ export default function App() {
     if (start && voiceEnabled && trip.waypoints[0]) {
       announcePidginCue(trip.waypoints[0].pidginInstruction, pidginVoiceAccent);
     }
+  };
+
+  // Live GPS following. The map and the HUD read the same index and progress the simulation uses,
+  // so playback and real driving share one display.
+  const [liveActive, setLiveActive] = useState<boolean>(false);
+  const [rerouting, setRerouting] = useState<boolean>(false);
+  const [liveNote, setLiveNote] = useState<string>('');
+  const rerouteCount = useRef(0);
+  const lastRerouteAt = useRef(0);
+  const reroutingRef = useRef(false);
+  const lastFixRef = useRef<Fix | null>(null);
+  const liveStatusRef = useRef<string>('idle');
+  const corridorRef = useRef(activeCorridor);
+  corridorRef.current = activeCorridor;
+  const voiceRef = useRef({ on: voiceEnabled, accent: pidginVoiceAccent });
+  voiceRef.current = { on: voiceEnabled, accent: pidginVoiceAccent };
+
+  // Live cues skip the server round trip the playback cues use: a turn warning has to start at once.
+  const speak = (text: string) => {
+    if (!voiceRef.current.on) return;
+    playAlertChime('turn');
+    void speakPidginPhonetic(text, voiceRef.current.accent);
+  };
+
+  const doReroute = (fix: Fix) => {
+    const corridor = corridorRef.current;
+    // Only a computed trip has a destination that can be routed to again.
+    if (!corridor.isTrip || !corridor.geometry?.length || reroutingRef.current) return;
+    // A driver parked far from any road would otherwise ask for a new route over and over.
+    if (Date.now() - lastRerouteAt.current < 20000) return;
+    lastRerouteAt.current = Date.now();
+    reroutingRef.current = true;
+    setRerouting(true);
+    setLiveNote('');
+    speak('You don leave the road. I dey find another way.');
+    const dest = corridor.geometry[corridor.geometry.length - 1];
+    const here: Place = { id: 'me', name: 'My location', detail: '', lat: fix.lat, lng: fix.lng };
+    const there: Place = { id: 'dest', name: corridor.endLocation, detail: '', lat: dest[0], lng: dest[1] };
+    const id = `reroute-${++rerouteCount.current}`;
+    let first = true;
+    rerouteFrom(here, there, id, (c) => {
+      setTripCorridor(c);
+      setActiveCorridorId(c.id);
+      if (first) {
+        first = false;
+        setCurrentWaypointIndex(0);
+        setSimulationProgress(0);
+        reroutingRef.current = false;
+        setRerouting(false);
+        speak('New way don ready.');
+      }
+    }).catch(() => {
+      reroutingRef.current = false;
+      setRerouting(false);
+      setLiveNote('Could not get a new route. Check your data and keep to the yellow line.');
+      // Try again in a while if still off the road.
+      window.setTimeout(() => {
+        if (liveStatusRef.current === 'off' && lastFixRef.current) doReroute(lastFixRef.current);
+      }, 15000);
+    });
+  };
+
+  const handleLiveUpdate = (u: FollowUpdate, fix: Fix) => {
+    lastFixRef.current = fix;
+    if (u.ignored) return;
+    setCurrentWaypointIndex(u.index);
+    setSimulationProgress(u.progress);
+    if (u.announce != null) {
+      const wp = corridorRef.current.waypoints[u.announce];
+      if (wp) speak(wp.pidginInstruction);
+    }
+    if (u.reroute) doReroute(fix);
+    if (u.status === 'on') setLiveNote('');
+    if (u.status === 'off' && !corridorRef.current.isTrip) setLiveNote('You are off the yellow line. Head back to it.');
+  };
+
+  const live = useLiveFollow({
+    active: liveActive,
+    waypoints: activeWaypoints,
+    routeKey: activeCorridor.id,
+    onUpdate: handleLiveUpdate,
+  });
+  liveStatusRef.current = live.status;
+
+  const handleToggleLive = () => {
+    if (liveActive) {
+      setLiveActive(false);
+      setLiveNote('');
+      return;
+    }
+    setIsSimulating(false);
+    setCurrentWaypointIndex(0);
+    setSimulationProgress(0);
+    setLiveActive(true);
+    // Mobile browsers only allow speech after a tap, so the first words are spoken here, in the tap.
+    speak('Navigation don start. I dey find where you dey.');
   };
 
   const handleAddReport = async (newReportData: Partial<UserReport>) => {
@@ -316,8 +417,12 @@ export default function App() {
               currentHazard={currentHazard}
               nearestLandmark={currentLandmark}
               isSimulating={isSimulating}
-              onToggleSimulate={() => setIsSimulating(!isSimulating)}
+              onToggleSimulate={() => {
+                setLiveActive(false);
+                setIsSimulating(!isSimulating);
+              }}
               onResetSimulation={() => {
+                setLiveActive(false);
                 setCurrentWaypointIndex(0);
                 setSimulationProgress(0);
                 setIsSimulating(false);
@@ -328,6 +433,8 @@ export default function App() {
               onChangeAccent={setPidginVoiceAccent}
               simSpeedMultiplier={simSpeedMultiplier}
               onChangeSimSpeed={setSimSpeedMultiplier}
+              live={{ active: liveActive, status: live.status, update: live.update, fix: live.fix, stale: live.stale, rerouting, note: liveNote }}
+              onToggleLive={handleToggleLive}
             />
 
             <MapContainer
@@ -341,6 +448,8 @@ export default function App() {
               onSelectHazard={setSelectedHazard}
               reports={corridorReports}
               onVerifyReport={handleVerifyReport}
+              liveFix={liveActive && live.fix ? { lat: live.fix.lat, lng: live.fix.lng, accuracy: live.fix.accuracy ?? 0 } : null}
+              liveVehicle={liveActive && live.update ? live.update.point : null}
             />
           </div>
         )}

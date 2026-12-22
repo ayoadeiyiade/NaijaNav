@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
-import { MapContainer as LeafletMap, TileLayer, Marker, Popup, Polyline, ZoomControl } from 'react-leaflet';
+import React, { useMemo, useState, useEffect } from 'react';
+import { MapContainer as LeafletMap, TileLayer, Marker, Popup, Polyline, ZoomControl, Circle, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { RouteCorridor, Landmark, RoadHazard, UserReport } from '../types';
-import { MapPin, Compass, Sparkles } from 'lucide-react';
+import { MapPin, Compass, Sparkles, LocateFixed } from 'lucide-react';
 import { pointAlong } from '../lib/geo';
 
 interface MapContainerProps {
@@ -16,6 +16,21 @@ interface MapContainerProps {
   onSelectHazard: (hazard: RoadHazard) => void;
   reports: UserReport[];
   onVerifyReport: (reportId: string) => void;
+  /** Real device position while following live, for the accuracy circle. */
+  liveFix?: { lat: number; lng: number; accuracy: number } | null;
+  /** Where to draw the car during live driving: on the road when on route, at the raw fix when off it. */
+  liveVehicle?: [number, number] | null;
+}
+
+/** Keeps the car in view while driving. Dragging the map hands control back to the driver. */
+function FollowCamera({ target, follow, onUserPan }: { target: [number, number]; follow: boolean; onUserPan: () => void }) {
+  const map = useMap();
+  useMapEvents({ dragstart: onUserPan });
+  useEffect(() => {
+    if (!follow) return;
+    map.setView(target, Math.max(map.getZoom(), 16), { animate: true, duration: 0.6 });
+  }, [target[0], target[1], follow]);
+  return null;
 }
 
 function timeAgo(iso: string): string {
@@ -57,7 +72,16 @@ export const MapContainer: React.FC<MapContainerProps> = ({
   onSelectHazard,
   reports,
   onVerifyReport,
+  liveFix = null,
+  liveVehicle = null,
 }) => {
+  const [follow, setFollow] = useState(true);
+  // Each time live driving starts, the camera follows the car again.
+  useEffect(() => {
+    if (liveVehicle) return;
+    setFollow(true);
+  }, [liveVehicle === null]);
+
   const waypoints = corridor.waypoints;
   const currentWp = waypoints[currentWaypointIndex] || waypoints[0];
   const nextWp = waypoints[Math.min(currentWaypointIndex + 1, waypoints.length - 1)];
@@ -75,6 +99,8 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           currentWp.lat + (nextWp.lat - currentWp.lat) * simulationProgress,
           currentWp.lng + (nextWp.lng - currentWp.lng) * simulationProgress,
         ];
+
+  const [mapLat, mapLng]: [number, number] = liveVehicle || [vehicleLat, vehicleLng];
 
   const routeLine = useMemo<[number, number][]>(
     () => corridor.geometry || waypoints.map((wp) => [wp.lat, wp.lng] as [number, number]),
@@ -134,7 +160,12 @@ export const MapContainer: React.FC<MapContainerProps> = ({
             </Marker>
           )}
 
-          <Marker position={[vehicleLat, vehicleLng]} icon={vehicleIcon}>
+          {liveFix && liveFix.accuracy > 0 && (
+            <Circle center={[liveFix.lat, liveFix.lng]} radius={Math.min(liveFix.accuracy, 200)} pathOptions={{ color: '#2fa866', weight: 1, fillOpacity: 0.12 }} />
+          )}
+          {liveVehicle && <FollowCamera target={liveVehicle} follow={follow} onUserPan={() => setFollow(false)} />}
+
+          <Marker position={[mapLat, mapLng]} icon={vehicleIcon}>
             <Popup>Current vehicle position</Popup>
           </Marker>
 
@@ -200,6 +231,15 @@ export const MapContainer: React.FC<MapContainerProps> = ({
             </Marker>
           ))}
         </LeafletMap>
+        {liveVehicle && !follow && (
+          <button
+            onClick={() => setFollow(true)}
+            className="absolute bottom-4 left-4 z-[500] min-h-[44px] px-4 rounded-md bg-danfo text-asphalt text-sm font-semibold flex items-center space-x-2 shadow"
+          >
+            <LocateFixed className="w-4 h-4" />
+            <span>Recentre</span>
+          </button>
+        )}
       </div>
 
       {landmarks.length > 0 && (

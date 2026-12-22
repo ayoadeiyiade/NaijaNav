@@ -84,3 +84,10 @@
 - Four routes under `/api/community`, rate limited. Cue answers are cleared when the confirmed set changes.
 - `DriverLandmarksModal`: mark where you stand, confirm or flag landmarks within 400 m. Landmarks show as pins along the road.
 - 50 tests, including the Postgres store against pg-mem and a full two-driver run in a browser.
+
+## Live GPS navigation
+- `src/lib/follow.ts`: pure follower. Snaps each fix to the route (window around the current leg first, whole route only when clearly better), never moves backwards on jitter, ignores fixes worse than 100 m, speaks each upcoming cue once at a speed-scaled distance, detects arrival, and flags a reroute after 3 off-road fixes over 8 seconds.
+- `src/lib/useLiveFollow.ts`: `watchPosition` plus screen wake lock, with a stale-signal flag.
+- `src/lib/reroute.ts`: new route from the current position to the same destination, roads first and landmark cues after.
+- HUD shows the next turn with its distance, speed, accuracy and distance left; the map follows the car with a Recentre button after a manual pan.
+- `tests/follow.test.ts`: 12 tests on synthetic drives with noise.

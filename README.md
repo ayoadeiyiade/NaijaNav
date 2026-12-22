@@ -33,9 +33,14 @@ Prerequisites: Node.js 18+
   Turns point at landmarks (bus stops, filling stations, banks, churches and mosques,
   malls, hotels, hospitals, schools, markets, bridges) found in OpenStreetMap near each
   turn, with left or right of travel. Where OSM has nothing named, cues use road names.
-- **Route simulation**: scripted playback of a route (seeded or computed), not
-  live GPS tracking. There's no `navigator.geolocation`-driven turn-by-turn yet
-  geolocation is only used to place report pins accurately.
+- **Live GPS navigation**: "Start GPS navigation" on the map tab follows the phone's
+  position (`watchPosition`, high accuracy), snaps it to the route, says each turn once
+  before the driver reaches it (about 10 seconds ahead at the current speed, 100 to 450 m),
+  and asks for a new route after the driver has been off the road for 3 fixes and 8 seconds.
+  The screen stays awake while it runs. Nothing about the position leaves the device except
+  the start and end points sent to the routing server on a reroute. Tested with recorded
+  tracks and a scripted browser drive; **not yet road-tested in a moving car**.
+- **Route playback**: the scripted simulation is still there for demos, independent of GPS.
 - **Landmark/hazard data**: manually seeded for 4 Lagos-area corridors (a
   handful of waypoints each), not crowdsourced or comprehensive. Framed as an
   MVP test set in the UI, not "50-100 landmarks per corridor" like an earlier
@@ -65,13 +70,14 @@ Run the tests with `npm test`.
 - Landmark quality is only as good as OpenStreetMap coverage in each area. Expect good coverage on main Lagos roads and thin coverage elsewhere. Drivers confirming or adding landmarks is the fix.
 
 - Route times assume free-flowing roads. No live traffic.
-- The trip "drive" is still a simulation. Live GPS following is the next milestone after landmark cues.
+- Live GPS has only been tested against recorded tracks. Real roads add tunnels, flyovers and urban canyons that make fixes jump; expect to tune the thresholds in `src/lib/follow.ts` after real drives.
+- A flyover and the road under it look the same to GPS, so the snap can pick the wrong one until the route leaves them apart.
 
 - In-memory report store, resets on every server restart. Fine for a demo,
   needs a real datastore before real users touch it.
 - No auth or rate limiting on report submission.
-- Simulated vehicle position is straight-line interpolation between waypoints,
-  not snapped to roads.
+- Playback of the seeded corridors is straight-line interpolation between waypoints.
+  Computed trips follow the real road line.
 
 
 ## Landmark data from Overture Maps
