@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newDb } from 'pg-mem';
-import { CommunityService, CommunityCache, CommunityError, MemoryStore, PgStore, cleanName, statusOf } from '../src/server/community';
+import { CommunityService, CommunityCache, CommunityError, MemoryStore, PgStore, cleanName, cleanDatabaseUrl, statusOf } from '../src/server/community';
 import { findLandmarks, OVERPASS_DEFAULTS } from '../src/server/overpass';
 import { TtlCache } from '../src/server/guard';
 import { LandmarkHit } from '../src/lib/landmarks';
@@ -119,4 +119,10 @@ test('status rules', () => {
   assert.equal(statusOf({ confirms: 2, gone: 2 }), 'pending');
   assert.equal(statusOf({ confirms: 0, gone: 2 }), 'hidden');
   assert.equal(statusOf({ confirms: 3, gone: 1 }), 'confirmed');
+});
+
+test('the Neon connection string loses only channel_binding', () => {
+  const raw = 'postgresql://neondb_owner:pw@ep-x-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
+  assert.equal(cleanDatabaseUrl(raw), 'postgresql://neondb_owner:pw@ep-x-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require');
+  assert.equal(cleanDatabaseUrl('not a url'), 'not a url');
 });

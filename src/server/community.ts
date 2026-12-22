@@ -338,12 +338,23 @@ export function getCommunity(): OvertureLookup | null {
   return shared ? shared.cache : null;
 }
 
+/** Neon's copy button adds channel_binding=require, which some pg versions reject. Everything else stays. */
+export function cleanDatabaseUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.searchParams.delete('channel_binding');
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
+
 /** Postgres when DATABASE_URL is set. In development, or with COMMUNITY_MEMORY=1, a throwaway in-memory store. Otherwise off. */
 export async function startCommunity(env: NodeJS.ProcessEnv = process.env, onChange: () => void = () => {}): Promise<Community | null> {
   let store: CommunityStore;
   let backend: Community['backend'];
   if (env.DATABASE_URL) {
-    const url = env.DATABASE_URL;
+    const url = cleanDatabaseUrl(env.DATABASE_URL);
     const local = /@(localhost|127\.0\.0\.1)/.test(url);
     const pool = new Pool({
       connectionString: url,
