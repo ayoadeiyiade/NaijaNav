@@ -121,8 +121,8 @@ test('status rules', () => {
   assert.equal(statusOf({ confirms: 3, gone: 1 }), 'confirmed');
 });
 
-test('the Neon connection string loses only channel_binding', () => {
+test('the Neon connection string loses channel_binding and says verify-full', () => {
   const raw = 'postgresql://neondb_owner:pw@ep-x-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
-  assert.equal(cleanDatabaseUrl(raw), 'postgresql://neondb_owner:pw@ep-x-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require');
+  assert.equal(cleanDatabaseUrl(raw), 'postgresql://neondb_owner:pw@ep-x-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=verify-full');
   assert.equal(cleanDatabaseUrl('not a url'), 'not a url');
 });

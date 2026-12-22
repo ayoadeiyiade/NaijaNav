@@ -338,11 +338,15 @@ export function getCommunity(): OvertureLookup | null {
   return shared ? shared.cache : null;
 }
 
-/** Neon's copy button adds channel_binding=require, which some pg versions reject. Everything else stays. */
+/**
+ * Neon's copy button adds channel_binding=require, which some pg versions reject, and sslmode=require, which pg
+ * already treats as verify-full and warns about on every start. Say verify-full outright. Same behaviour, no warning.
+ */
 export function cleanDatabaseUrl(raw: string): string {
   try {
     const u = new URL(raw);
     u.searchParams.delete('channel_binding');
+    if (u.searchParams.get('sslmode') === 'require') u.searchParams.set('sslmode', 'verify-full');
     return u.toString();
   } catch {
     return raw;
