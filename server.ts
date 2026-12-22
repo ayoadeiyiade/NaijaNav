@@ -9,6 +9,7 @@ import { searchPlaces, fetchRoute, inNigeria, NoRouteError } from './src/server/
 import { TtlCache, RateLimiter } from './src/server/guard.js';
 import { findLandmarks, clearLandmarkCache, QueryPoint } from './src/server/overpass.js';
 import { startCommunity, Community, CommunityError } from './src/server/community.js';
+import { getOverture } from './src/server/overture.js';
 
 const app = express();
 // Render and most hosts sit behind a proxy; this makes req.ip the real caller.
@@ -292,7 +293,8 @@ app.get('/api/search', async (req, res) => {
   const cached = searchCache.get(key);
   if (cached) return res.json({ success: true, places: cached });
   try {
-    const places = await searchPlaces(q, near, fetch as any);
+    const ov = getOverture();
+    const places = await searchPlaces(q, near, fetch as any, undefined, ov?.searchByName ? (qq) => ov.searchByName!(qq) : null);
     searchCache.set(key, places);
     res.json({ success: true, places });
   } catch (err) {

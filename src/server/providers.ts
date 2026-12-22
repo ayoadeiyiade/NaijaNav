@@ -1,5 +1,6 @@
 import { Place, RouteResult, RouteStep } from '../types';
-import { LatLng, decimate } from '../lib/geo';
+import { LatLng, decimate, haversine } from '../lib/geo';
+import { NamedPlace, nameTokens, nameMatch } from './overture';
 
 export type Fetcher = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
   ok: boolean;
@@ -97,23 +98,100 @@ function dedupe(places: Place[]): Place[] {
   });
 }
 
-/** Search Nigerian places. Photon first (better as-you-type), Nominatim if Photon fails or finds nothing. */
+/** Words for the kind code written by scripts/build-overture.py. */
+const KIND_LABEL: Record<string, string> = {
+  fuel: 'Filling station',
+  bank: 'Bank',
+  church: 'Church',
+  mosque: 'Mosque',
+  hospital: 'Hospital',
+  hotel: 'Hotel',
+  police: 'Police station',
+  school: 'School',
+  mall: 'Mall',
+  bus: 'Bus stop',
+  market: 'Market',
+  pharmacy: 'Pharmacy',
+  eatery: 'Eatery',
+  bridge: 'Bridge',
+};
+
+/** Places from our own Overture data whose names match the query. Null when that data is not loaded. */
+export type LocalSearch = ((query: string) => NamedPlace[]) | null;
+
+/**
+ * Put the most useful places first. A place whose name matches the words typed comes before one that
+ * does not, and among equal matches the nearer one wins. That is what stops "Redemption Camp" from
+ * resolving to a church of the same name 500 km away when the driver is in Lagos.
+ */
+export function rankPlaces(places: Place[], q: string, from: LatLng): Place[] {
+  const qt = nameTokens(q);
+  const scored = places.map((p) => ({ p, rel: nameMatch(qt, p.name), d: haversine(from, [p.lat, p.lng]) }));
+  scored.sort((a, b) => b.rel - a.rel || a.d - b.d);
+  return scored.map((s) => s.p);
+}
+
+/** Drop a place when one of the same name is within 400 m of an earlier one. */
+function dedupeNearby(places: Place[]): Place[] {
+  const kept: Place[] = [];
+  for (const p of places) {
+    const name = nameTokens(p.name).filter((t) => t !== 'the').join(' ');
+    if (kept.some((k) => nameTokens(k.name).filter((t) => t !== 'the').join(' ') === name && haversine([k.lat, k.lng], [p.lat, p.lng]) < 400)) continue;
+    kept.push(p);
+  }
+  return kept;
+}
+
+/**
+ * Search Nigerian places. Photon first (better as-you-type), Nominatim if Photon fails or finds nothing.
+ * Our own Overture names are searched too, because OpenStreetMap misses many well-known places (Redemption Camp
+ * is one). Everything is ranked by how well the name matches, then by distance from the driver.
+ */
 export async function searchPlaces(
   q: string,
   near: LatLng | null,
   fetcher: Fetcher,
-  cfg: ProviderConfig = DEFAULT_CONFIG
+  cfg: ProviderConfig = DEFAULT_CONFIG,
+  local: LocalSearch = null
 ): Promise<Place[]> {
-  const bias = near && inNigeria(near[0], near[1]) ? near : ([6.5244, 3.3792] as LatLng); // Lagos
+  const haveNear = !!near && inNigeria(near[0], near[1]);
+  const bias = haveNear ? near! : ([6.5244, 3.3792] as LatLng); // Lagos
   const photon = `${cfg.photonUrl}/api/?q=${encodeURIComponent(q)}&limit=8&lang=en&lat=${bias[0]}&lon=${bias[1]}&bbox=${NIGERIA.minLng},${NIGERIA.minLat},${NIGERIA.maxLng},${NIGERIA.maxLat}`;
+
+  let remote: Place[] = [];
   try {
-    const found = dedupe(parsePhoton(await getJson(fetcher, photon, cfg))).slice(0, 6);
-    if (found.length) return found;
+    remote = dedupe(parsePhoton(await getJson(fetcher, photon, cfg))).slice(0, 6);
   } catch {
     // fall through to Nominatim
   }
-  const nominatim = `${cfg.nominatimUrl}/search?format=jsonv2&q=${encodeURIComponent(q)}&countrycodes=ng&limit=6`;
-  return dedupe(parseNominatim(await getJson(fetcher, nominatim, cfg))).slice(0, 6);
+  if (!remote.length) {
+    const nominatim = `${cfg.nominatimUrl}/search?format=jsonv2&q=${encodeURIComponent(q)}&countrycodes=ng&limit=6`;
+    try {
+      remote = dedupe(parseNominatim(await getJson(fetcher, nominatim, cfg))).slice(0, 6);
+    } catch (err) {
+      // Only fail the search if our own data has nothing either.
+      if (!local) throw err;
+    }
+  }
+
+  let ours: Place[] = [];
+  if (local) {
+    ours = local(q).map((h) => ({ id: h.id, name: h.name, detail: KIND_LABEL[h.kind] || '', lat: h.lat, lng: h.lng }));
+  }
+
+  // The nearest few local matches only, so a long list of same-named churches cannot push real results out.
+  const ranked = rankPlaces(dedupeNearby([...remote, ...ours]), q, bias).slice(0, 7);
+
+  // Say how far away each is when the driver's position is known, so two places with one name can be told apart.
+  if (haveNear) {
+    return ranked.map((p) => {
+      const km = haversine(bias, [p.lat, p.lng]) / 1000;
+      if (km < 2) return p;
+      const away = `${km < 10 ? km.toFixed(1) : Math.round(km)} km away`;
+      return { ...p, detail: p.detail ? `${p.detail}, ${away}` : away };
+    });
+  }
+  return ranked;
 }
 
 export class NoRouteError extends Error {}

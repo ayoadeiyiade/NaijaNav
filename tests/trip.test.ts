@@ -146,3 +146,32 @@ test('rate limiter blocks the 3rd call in a window then recovers; cache expires'
   assert.equal(cache.get('a'), undefined);
   assert.equal(cache.get('c'), 3);
 });
+
+test('search ranks a nearby name match above a faraway one, using our own place names too', async () => {
+  const abuja = { features: [{ geometry: { coordinates: [7.69, 8.93] }, properties: { name: 'Redemption Camp (RCCG)', street: 'Abuja-Keffi Expressway', city: 'Karu', countrycode: 'NG', osm_type: 'N', osm_id: 7 } }] };
+  const local = () => [
+    { id: 'ovt-s1', name: 'The Redemption Camp', kind: 'church', lat: 6.8197, lng: 3.4567 },
+    { id: 'ovt-s2', name: 'Redemption Ministries', kind: 'church', lat: 6.6086, lng: 3.3548 },
+  ];
+  const out = await searchPlaces('redemption camp', [6.5244, 3.3792], fakeFetch(abuja) as any, undefined, local);
+  assert.equal(out[0].id, 'ovt-s1', 'the camp near Lagos comes first');
+  assert.match(out[0].detail, /Church/);
+  assert.match(out[0].detail, /km away/);
+  const abujaIdx = out.findIndex((p) => p.name.includes('(RCCG)'));
+  assert.ok(abujaIdx > 0, 'the Abuja one is still offered, further down');
+  assert.match(out[abujaIdx].detail, /km away/);
+  // "Redemption Ministries" does not contain "camp", so it must not outrank the real matches.
+  assert.ok(out.findIndex((p) => p.id === 'ovt-s2') > abujaIdx);
+});
+
+test('search without a location does not claim distances', async () => {
+  const none = await searchPlaces('mowe', null, fakeFetch({ features: [] }) as any, undefined, () => [{ id: 'ovt-s9', name: 'Mowe Market', kind: 'market', lat: 6.81, lng: 3.43 }]);
+  assert.equal(none[0].detail, 'Market');
+});
+
+test('place search survives Photon and Nominatim being down when our own data answers', async () => {
+  const down = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  const out = await searchPlaces('mowe', [6.52, 3.38], down as any, undefined, () => [{ id: 'ovt-s9', name: 'Mowe Market', kind: 'market', lat: 6.81, lng: 3.43 }]);
+  assert.equal(out.length, 1);
+  await assert.rejects(searchPlaces('mowe', [6.52, 3.38], down as any), /upstream/);
+});

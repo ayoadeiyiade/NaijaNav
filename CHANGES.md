@@ -91,3 +91,6 @@
 - `src/lib/reroute.ts`: new route from the current position to the same destination, roads first and landmark cues after.
 - HUD shows the next turn with its distance, speed, accuracy and distance left; the map follows the car with a Recentre button after a manual pan.
 - `tests/follow.test.ts`: 12 tests on synthetic drives with noise.
+
+## Place search
+- Search also reads the shipped Overture place names, because OpenStreetMap lacks some well-known places (Redemption Camp resolved to a church of that name in Abuja). Results are ranked by how well the name matches, then by distance from the driver, and show "N km away" when the driver's location is known.

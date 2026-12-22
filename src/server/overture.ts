@@ -33,9 +33,47 @@ export const KIND_TAGS: Record<string, Record<string, string>> = {
 
 const CELL = 0.005; // degrees, about 550 m
 
+/** A place found by name, for the trip planner's search box. */
+export interface NamedPlace {
+  id: string;
+  name: string;
+  kind: string;
+  lat: number;
+  lng: number;
+}
+
 export interface OvertureLookup {
   readonly size: number;
   near(lat: number, lng: number, radiusMeters: number): OsmElement[];
+  /** Places whose name matches every word of the query (each word as the start of a name word). Optional so test doubles can omit it. */
+  searchByName?(query: string, limit?: number): NamedPlace[];
+}
+
+const STOP_WORDS = new Set(['the', 'of', 'and']);
+
+/** Lowercase words with accents and punctuation removed, so "St. Mary's" and "st marys" match. */
+export function nameTokens(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+/** How well a place name answers a query: 3 same words, 2 every query word is a word of the name, 1 only as the start of longer words, 0 no match. */
+export function nameMatch(queryTokens: string[], name: string): number {
+  if (!queryTokens.length) return 0;
+  const nt = nameTokens(name);
+  const ok = queryTokens.every((q) => nt.some((t) => t.startsWith(q)));
+  if (!ok) return 0;
+  const core = (a: string[]) => a.filter((t) => !STOP_WORDS.has(t));
+  const a = core(nt);
+  const b = core(queryTokens);
+  if (a.length === b.length && a.every((t, i) => t === b[i])) return 3;
+  return queryTokens.every((q) => nt.includes(q)) ? 2 : 1;
 }
 
 /** In-memory grid over the Overture places. Building it from 44k rows takes a few milliseconds. */
@@ -56,6 +94,20 @@ export class OvertureIndex implements OvertureLookup {
 
   private key(lat: number, lng: number): string {
     return `${Math.floor(lat / CELL)}:${Math.floor(lng / CELL)}`;
+  }
+
+  searchByName(query: string, limit = 40): NamedPlace[] {
+    const q = nameTokens(query).filter((t) => !STOP_WORDS.has(t));
+    if (!q.length || q.join('').length < 3) return [];
+    const hits: (NamedPlace & { score: number; conf: number })[] = [];
+    this.rows.forEach((r, idx) => {
+      const score = nameMatch(q, r[0]);
+      if (!score) return;
+      hits.push({ id: `${this.opts.prefix}-s${r[5] ?? idx}`, name: r[0], kind: r[3], lat: r[1], lng: r[2], score, conf: r[4] });
+    });
+    // Sorting by distance happens in the caller, which knows where the driver is. Keep the best name matches.
+    hits.sort((a, b) => b.score - a.score || b.conf - a.conf);
+    return hits.slice(0, limit).map(({ score: _s, conf: _c, ...rest }) => rest);
   }
 
   near(lat: number, lng: number, radiusMeters: number): OsmElement[] {
